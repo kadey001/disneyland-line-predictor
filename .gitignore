@@ -75,8 +75,10 @@ go-services/*/terraform/*.tfstate.*
 go-services/*/keys/
 *.json
 !package.json
+!package-lock.json
 !tsconfig.json
 !components.json
+!app.json
 *.pem
 *.key
 *.crt
