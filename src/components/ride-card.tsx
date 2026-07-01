@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import type { RideVM } from "@/lib/ride-list";
-import { statusMeta, waitColor, waitLabel, sparkPath, trendInfo } from "@/lib/wait-format";
+import { statusMeta, waitColor, waitLabel, sparkPath, trendInfo, measuredMeta } from "@/lib/wait-format";
 
 interface RideCardProps {
     ride: RideVM;
@@ -16,6 +16,7 @@ export default function RideCard({ ride, isFav, onToggleFav }: RideCardProps) {
     const color = waitColor(showWait ? ride.waitTime : null);
     const spark = showWait ? sparkPath(ride.history) : "";
     const trend = showWait ? trendInfo(ride.history) : null;
+    const measured = measuredMeta(ride.waitTime, ride.measuredWait);
 
     const handleFav = (e: React.MouseEvent) => {
         e.preventDefault();
@@ -86,6 +87,14 @@ export default function RideCard({ ride, isFav, onToggleFav }: RideCardProps) {
                         <path d="M12 4 L19 14 L13.5 14 L13.5 20 L10.5 20 L10.5 14 L5 14 Z" style={{ fill: trend.color }} />
                     </svg>
                     {trend.label}
+                </div>
+            )}
+
+            {measured && (
+                <div style={{ display: "flex", alignItems: "center", gap: 9, fontSize: 12.5, borderTop: "1px solid var(--line-2)", paddingTop: 11 }}>
+                    <span style={{ fontWeight: 700, color: "var(--ink-2)", fontVariantNumeric: "tabular-nums" }}>Actual {measured.value}m</span>
+                    <span style={{ width: 3, height: 3, borderRadius: "50%", background: "var(--ink-3)", flex: "none" }} />
+                    <span style={{ fontWeight: 600, color: measured.color }}>{measured.label}</span>
                 </div>
             )}
         </Link>

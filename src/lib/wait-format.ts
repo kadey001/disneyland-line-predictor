@@ -44,6 +44,37 @@ export function waitLabel(status: string | undefined | null, waitTime: number | 
     return String(waitTime);
 }
 
+export interface MeasuredMeta {
+    value: number; // measured P50 in minutes
+    label: string; // short comparison phrase
+    color: string;
+}
+
+/**
+ * Crowdsourced "actual" measured wait vs the posted sign. Returns null when
+ * there is no measured data for the ride yet. Mirrors the mobile app's helper:
+ * within 5 min or 15% reads as "matches posted"; shorter than posted is good
+ * news (green), longer is warning (busy).
+ */
+export function measuredMeta(
+    posted: number | null | undefined,
+    measured: number | null | undefined,
+): MeasuredMeta | null {
+    if (measured === null || measured === undefined) return null;
+    if (posted === null || posted === undefined) {
+        return { value: measured, label: "crowd measured", color: "var(--ink-2)" };
+    }
+    const diff = measured - posted;
+    const absPct = posted > 0 ? Math.abs(diff) / posted : 0;
+    if (Math.abs(diff) <= 5 || absPct < 0.15) {
+        return { value: measured, label: "matches posted", color: "var(--open)" };
+    }
+    if (diff < 0) {
+        return { value: measured, label: `~${Math.abs(diff)}m shorter`, color: "var(--open)" };
+    }
+    return { value: measured, label: `~${diff}m longer`, color: "var(--busy)" };
+}
+
 /** Non-null wait values from history, oldest→newest. */
 function numericValues(history: RideHistoryEntry[]): { val: number; time: string }[] {
     return (history ?? [])

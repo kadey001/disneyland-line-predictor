@@ -16,6 +16,8 @@ export interface RideVM {
     status: string;
     isOpen: boolean;
     waitTime: number | null;
+    // Latest crowdsourced measured wait (rollup P50, minutes); null until crowd data exists.
+    measuredWait: number | null;
     history: RideHistoryEntry[];
 }
 
@@ -43,6 +45,7 @@ export function buildRideList(data: WaitTimesResponse | null | undefined): RideV
                 isOpen: isOperating(status),
                 // ?? (not ||) so a 0-minute walk-on stays 0 rather than becoming null.
                 waitTime: live?.waitTime ?? null,
+                measuredWait: live?.measuredWait ?? null,
                 history: history[ride.rideId] ?? [],
             });
         }

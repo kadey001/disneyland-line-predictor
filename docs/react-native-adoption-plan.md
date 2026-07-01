@@ -258,8 +258,12 @@ Backend ingest (built + tested here; not yet deployed/applied):
       - Deferred (noted, not blocking): a real webfont (Cormorant) + gradient hero text, dark-mode
         toggle, favorites persistence (currently in-memory; needs AsyncStorage), and chart
         press-to-inspect tooltips (web has hover tooltips).
-- [ ] Web viewer: surface the same `measuredWait` + `groupedMeasuredWaits` on the Next.js app — not
-      done (Vercel build not verifiable in this environment).
+- [x] Web viewer: ride cards now show the crowd-measured "Actual Xm · matches posted / ~Xm
+      shorter / ~Xm longer" row (same logic as mobile, CSS-var colors). Types are optional/additive
+      (`measuredWait`, `MeasuredWaitEntry`, `groupedMeasuredWaits`), so the UI degrades gracefully
+      against the not-yet-redeployed API — verified against the local dev server: live data renders
+      with zero chips, mock data renders all three states. Detail-page measured overlay (chart band
+      from `groupedMeasuredWaits`) deferred until real rollup data exists to design against.
 - [ ] Mobile detail screen / charts: measured-vs-posted history chart (`groupedMeasuredWaits`) once
       `expo-router` + a charting lib land.
 
