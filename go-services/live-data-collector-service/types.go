@@ -25,3 +25,23 @@ type HealthResponse struct {
 	Service string `json:"service"`
 	Time    string `json:"time"`
 }
+
+// RollupRequest lets the scheduler (or an operator) override the rollup defaults.
+// All fields are optional; zero/omitted values fall back to the design defaults.
+type RollupRequest struct {
+	BucketMinutes int     `json:"bucketMinutes"`
+	LookbackHours float64 `json:"lookbackHours"`
+	MinSamples    int     `json:"minSamples"`
+	MinConfidence float64 `json:"minConfidence"`
+	MADThreshold  float64 `json:"madThreshold"`
+}
+
+// RollupResponse is returned by POST /rollup.
+type RollupResponse struct {
+	Success             bool   `json:"success"`
+	Message             string `json:"message"`
+	ObservationsScanned int    `json:"observationsScanned"`
+	BucketsPublished    int    `json:"bucketsPublished"`
+	WindowStart         string `json:"windowStart"`
+	WindowEnd           string `json:"windowEnd"`
+}
