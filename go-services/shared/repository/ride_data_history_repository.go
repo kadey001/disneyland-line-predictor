@@ -404,6 +404,13 @@ func (r *RideDataHistoryRepository) GetLatestRideDataForAllRides(ctx context.Con
 	return records, nil
 }
 
+// Pool exposes the underlying connection pool so a sibling repository can share
+// this single pool instead of opening its own — conserves Cloud SQL connections
+// on shared-core (db-f1-micro) instances.
+func (r *RideDataHistoryRepository) Pool() *pgxpool.Pool {
+	return r.pool
+}
+
 // Close closes the database connection
 func (r *RideDataHistoryRepository) Close() error {
 	if r.pool != nil {

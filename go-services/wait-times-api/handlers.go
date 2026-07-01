@@ -14,8 +14,38 @@ import (
 	"time"
 )
 
+// buildMeasuredWaits groups measured-wait rollups by ride (newest bucket first)
+// and returns both the per-ride series and each ride's most recent P50 (the
+// "actual" number for the live view). Rollups for untracked rides are dropped.
+// Pure so it can be unit-tested without a database.
+func buildMeasuredWaits(rollups []models.MeasuredWaitRollupRecord, tracked map[string]bool) (map[string][]MeasuredWaitEntry, map[string]int) {
+	grouped := make(map[string][]MeasuredWaitEntry)
+	for _, roll := range rollups {
+		if !tracked[roll.RideID] {
+			continue
+		}
+		grouped[roll.RideID] = append(grouped[roll.RideID], MeasuredWaitEntry{
+			BucketStart:    roll.BucketStart,
+			WaitP50:        roll.WaitP50,
+			WaitP25:        roll.WaitP25,
+			WaitP75:        roll.WaitP75,
+			SampleCount:    roll.SampleCount,
+			MeanConfidence: roll.MeanConfidence,
+		})
+	}
+
+	latestP50 := make(map[string]int)
+	for rideID, series := range grouped {
+		sort.Slice(series, func(i, j int) bool {
+			return series[i].BucketStart.After(series[j].BucketStart)
+		})
+		latestP50[rideID] = series[0].WaitP50
+	}
+	return grouped, latestP50
+}
+
 // waitTimesHandler handles the /wait-times endpoint
-func waitTimesHandler(repo *repository.RideDataHistoryRepository) http.HandlerFunc {
+func waitTimesHandler(repo *repository.RideDataHistoryRepository, rollupRepo *repository.MeasuredWaitRollupRepository) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Always set CORS headers so preflight works from browsers
 		origin := r.Header.Get("Origin")
@@ -129,6 +159,35 @@ func waitTimesHandler(repo *repository.RideDataHistoryRepository) http.HandlerFu
 			})
 		}
 
+		// Set of tracked ride ids (from the always-unfiltered latest data), used
+		// to scope the crowdsourced rollups.
+		trackedRides := make(map[string]bool)
+		for _, record := range latestRideData {
+			if shared.IsRideFiltered(record.ParkID, record.RideID) {
+				trackedRides[record.RideID] = true
+			}
+		}
+
+		// Query measured-wait rollups (crowdsourced actuals) for the same window.
+		// This is supplementary: if it fails — e.g. the migration isn't applied
+		// yet or the table is empty — we log and serve posted data without it.
+		ctxR, cancelR := context.WithTimeout(context.Background(), RequestTimeout)
+		defer cancelR()
+
+		var rollups []models.MeasuredWaitRollupRecord
+		if rideID != "" {
+			rollups, err = rollupRepo.GetRollupsSinceForRide(ctxR, since, rideID)
+		} else {
+			rollups, err = rollupRepo.GetRollupsSince(ctxR, since)
+		}
+		if err != nil {
+			log.Printf("Failed to get measured-wait rollups (serving without them): %v", err)
+			rollups = nil
+			err = nil
+		}
+		groupedMeasuredWaits, latestMeasuredP50 := buildMeasuredWaits(rollups, trackedRides)
+		log.Printf("Retrieved measured-wait rollups for %d rides", len(groupedMeasuredWaits))
+
 		// Build liveWaitTime list from the latest entries for filtered rides only
 		var liveWaitTime []LiveWaitTimeEntry
 		for _, record := range latestRideData {
@@ -140,6 +199,10 @@ func waitTimesHandler(repo *repository.RideDataHistoryRepository) http.HandlerFu
 					WaitTime:    record.StandbyWaitTime,
 					Status:      record.Status,
 					LastUpdated: record.LastUpdated,
+				}
+				if p50, ok := latestMeasuredP50[record.RideID]; ok {
+					measured := p50
+					liveEntry.MeasuredWait = &measured
 				}
 				liveWaitTime = append(liveWaitTime, liveEntry)
 			}
@@ -182,11 +245,14 @@ func waitTimesHandler(repo *repository.RideDataHistoryRepository) http.HandlerFu
 			}
 		}
 
-		// Create the response structure
+		// Create the response structure. GroupedMeasuredWaits is already scoped to
+		// the requested ride when ride_id is set (see the query above), mirroring
+		// GroupedRidesHistory.
 		waitTimesResponse := WaitTimesResponse{
-			LiveWaitTime:        liveWaitTime,
-			AttractionAtlas:     attractionAtlas,
-			GroupedRidesHistory: groupedRidesHistory,
+			LiveWaitTime:         liveWaitTime,
+			AttractionAtlas:      attractionAtlas,
+			GroupedRidesHistory:  groupedRidesHistory,
+			GroupedMeasuredWaits: groupedMeasuredWaits,
 		}
 
 		// Use shared response utility to handle JSON encoding, caching, and compression

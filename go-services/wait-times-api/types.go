@@ -5,7 +5,7 @@ import "time"
 // AllowedOrigins contains the list of allowed origins for CORS
 var AllowedOrigins = map[string]bool{
 	"https://disneyland-line-predictor.vercel.app": true, // Production Vercel URL
-	"http://localhost:3000":                        true, // Local development
+	"http://localhost:3000":                        true, // Local development (Next.js dev + Expo web preview)
 }
 
 // HealthResponse represents the health check response
@@ -30,13 +30,29 @@ const (
 	RequestTimeout = 30 * time.Second
 )
 
-// LiveWaitTimeEntry represents the most recent wait time for a ride
+// LiveWaitTimeEntry represents the most recent wait time for a ride.
+// MeasuredWait is the latest crowdsourced measured wait (rollup P50, minutes) —
+// the "actual" counterpart to the posted WaitTime. It is a pointer so it
+// serializes to JSON null when there is no crowd data for the ride yet.
 type LiveWaitTimeEntry struct {
-	RideID      string    `json:"rideId"`
-	RideName    string    `json:"rideName"`
-	WaitTime    *int      `json:"waitTime"`
-	Status      string    `json:"status"`
-	LastUpdated time.Time `json:"lastUpdated"`
+	RideID       string    `json:"rideId"`
+	RideName     string    `json:"rideName"`
+	WaitTime     *int      `json:"waitTime"`
+	MeasuredWait *int      `json:"measuredWait"`
+	Status       string    `json:"status"`
+	LastUpdated  time.Time `json:"lastUpdated"`
+}
+
+// MeasuredWaitEntry is one crowdsourced measured-wait bucket for a ride — the
+// "actual" time series that parallels the posted RideHistoryEntry series. Waits
+// are in minutes (directly comparable to the posted waitTime).
+type MeasuredWaitEntry struct {
+	BucketStart    time.Time `json:"bucketStart"`
+	WaitP50        int       `json:"waitP50"`
+	WaitP25        int       `json:"waitP25"`
+	WaitP75        int       `json:"waitP75"`
+	SampleCount    int       `json:"sampleCount"`
+	MeanConfidence float64   `json:"meanConfidence"`
 }
 
 // RideHistoryEntry represents a historical wait time entry for a ride.
@@ -61,9 +77,12 @@ type ParkAtlasEntry struct {
 	Rides    []AttractionAtlasEntry `json:"rides"`
 }
 
-// WaitTimesResponse represents the response structure with live and historical data
+// WaitTimesResponse represents the response structure with live and historical
+// data. GroupedMeasuredWaits carries the crowdsourced actuals, keyed by rideId
+// and parallel to GroupedRidesHistory (empty until rollups exist).
 type WaitTimesResponse struct {
-	LiveWaitTime        []LiveWaitTimeEntry           `json:"liveWaitTime"`
-	AttractionAtlas     []ParkAtlasEntry              `json:"attractionAtlas"`
-	GroupedRidesHistory map[string][]RideHistoryEntry `json:"groupedRidesHistory"`
+	LiveWaitTime         []LiveWaitTimeEntry            `json:"liveWaitTime"`
+	AttractionAtlas      []ParkAtlasEntry               `json:"attractionAtlas"`
+	GroupedRidesHistory  map[string][]RideHistoryEntry  `json:"groupedRidesHistory"`
+	GroupedMeasuredWaits map[string][]MeasuredWaitEntry `json:"groupedMeasuredWaits"`
 }

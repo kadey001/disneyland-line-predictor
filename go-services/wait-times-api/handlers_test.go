@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"go-services/shared/models"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -165,6 +166,80 @@ func TestWaitTimesHandler_MethodNotAllowed(t *testing.T) {
 	// Note: This test would require a proper mock repository
 	// For now, we'll skip the full handler test since it requires database setup
 	t.Skip("Skipping handler test that requires database repository")
+}
+
+func TestBuildMeasuredWaits(t *testing.T) {
+	base := time.Date(2026, 7, 1, 18, 0, 0, 0, time.UTC)
+	tracked := map[string]bool{"ride-a": true, "ride-b": true}
+
+	rollups := []models.MeasuredWaitRollupRecord{
+		// ride-a: two buckets, deliberately out of order to prove the sort.
+		{RideID: "ride-a", BucketStart: base, SampleCount: 9, WaitP25: 25, WaitP50: 30, WaitP75: 36, MeanConfidence: 0.8},
+		{RideID: "ride-a", BucketStart: base.Add(30 * time.Minute), SampleCount: 11, WaitP25: 28, WaitP50: 34, WaitP75: 40, MeanConfidence: 0.82},
+		// ride-b: single bucket.
+		{RideID: "ride-b", BucketStart: base, SampleCount: 8, WaitP25: 40, WaitP50: 45, WaitP75: 52, MeanConfidence: 0.77},
+		// untracked ride must be dropped.
+		{RideID: "ride-x", BucketStart: base, SampleCount: 20, WaitP25: 5, WaitP50: 6, WaitP75: 7, MeanConfidence: 0.9},
+	}
+
+	grouped, latest := buildMeasuredWaits(rollups, tracked)
+
+	if len(grouped) != 2 {
+		t.Fatalf("grouped rides = %d, want 2 (untracked dropped)", len(grouped))
+	}
+	if _, ok := grouped["ride-x"]; ok {
+		t.Errorf("untracked ride-x should not be present")
+	}
+	// ride-a newest bucket (18:30, P50 34) must sort first and drive the latest P50.
+	if got := grouped["ride-a"][0].BucketStart; !got.Equal(base.Add(30 * time.Minute)) {
+		t.Errorf("ride-a[0] bucket = %v, want newest 18:30", got)
+	}
+	if latest["ride-a"] != 34 {
+		t.Errorf("latest P50 ride-a = %d, want 34", latest["ride-a"])
+	}
+	if latest["ride-b"] != 45 {
+		t.Errorf("latest P50 ride-b = %d, want 45", latest["ride-b"])
+	}
+}
+
+func TestBuildMeasuredWaitsEmpty(t *testing.T) {
+	grouped, latest := buildMeasuredWaits(nil, map[string]bool{"ride-a": true})
+	if len(grouped) != 0 || len(latest) != 0 {
+		t.Errorf("empty rollups should yield empty maps, got %d/%d", len(grouped), len(latest))
+	}
+}
+
+// TestLiveWaitTimeMeasuredJSON locks the null-vs-value contract for measuredWait:
+// no crowd data serializes as JSON null; a value serializes as the number.
+func TestLiveWaitTimeMeasuredJSON(t *testing.T) {
+	measured := 34
+	cases := []struct {
+		name         string
+		measuredWait *int
+		want         string
+	}{
+		{"no crowd data serializes measuredWait as null", nil, `"measuredWait":null`},
+		{"with crowd data serializes the number", &measured, `"measuredWait":34`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := LiveWaitTimeEntry{
+				RideID:       "ride-a",
+				RideName:     "Big Thunder",
+				MeasuredWait: tc.measuredWait,
+				Status:       "OPERATING",
+				LastUpdated:  time.Now(),
+			}
+			b, err := json.Marshal(entry)
+			if err != nil {
+				t.Fatalf("Failed to marshal LiveWaitTimeEntry: %v", err)
+			}
+			if !strings.Contains(string(b), tc.want) {
+				t.Errorf("Expected JSON to contain %q, got %s", tc.want, string(b))
+			}
+		})
+	}
 }
 
 // TestRideHistoryEntryJSON locks in the null-vs-0 distinction: a closed/no-standby

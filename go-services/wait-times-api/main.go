@@ -43,8 +43,12 @@ func main() {
 	}
 	defer repo.Close()
 
+	// Reuse the history repo's pool for rollup reads — avoids a second pool
+	// against the shared-core Cloud SQL instance. Owned/closed by repo above.
+	rollupRepo := repository.NewMeasuredWaitRollupRepositoryWithPool(repo.Pool())
+
 	// Set up HTTP handlers
-	http.HandleFunc("/wait-times", waitTimesHandler(repo))
+	http.HandleFunc("/wait-times", waitTimesHandler(repo, rollupRepo))
 	http.HandleFunc("/health", healthHandler)
 	http.HandleFunc("/", rootHandler)
 
