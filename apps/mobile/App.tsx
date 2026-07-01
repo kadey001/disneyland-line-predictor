@@ -9,6 +9,7 @@ import { Header, type Screen } from './src/components/Header';
 import { HomeScreen } from './src/components/HomeScreen';
 import { WaitTimesScreen } from './src/components/WaitTimesScreen';
 import { RideDetailScreen } from './src/components/RideDetailScreen';
+import { Starfield } from './src/components/Starfield';
 import { ThemeProvider, useTheme } from './src/ThemeContext';
 
 export default function App() {
@@ -88,6 +89,7 @@ function AppContent() {
         locations={[0, 0.48, 1]}
         style={StyleSheet.absoluteFill}
       />
+      <Starfield />
       <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
       <SafeAreaView style={styles.safe}>
         <Header active={screen} onNavigate={navigate} />

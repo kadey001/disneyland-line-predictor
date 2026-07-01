@@ -265,6 +265,9 @@ Backend ingest (built + tested here; not yet deployed/applied):
         dark-palette status green (#63d6a6) across Home / Grid / Detail; charts render 40 bars + 16
         axis labels in dark. Also hardened `useChartLayout` to seed an estimated width so charts
         paint on first render instead of waiting on `onLayout`.
+      - **Night starfield** (`Starfield.tsx`, mirrors the web `SkyBackground`): 54 seeded twinkling
+        stars + 12 gold fireflies behind the content, rendered only in dark mode. Verified both
+        visually and via computed styles — 54 stars in dark, 0 in light.
       - Deferred (noted, not blocking): a real webfont (Cormorant) + gradient hero text, favorites +
         theme-choice persistence (currently in-memory; needs AsyncStorage), and chart
         press-to-inspect tooltips (web has hover tooltips).
