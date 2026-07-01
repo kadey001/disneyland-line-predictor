@@ -1,6 +1,8 @@
+import { useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { GOLD_GRADIENT, serifFamily, theme } from '../theme';
+import { goldGradient, serifFamily, type Theme } from '../theme';
+import { useTheme } from '../ThemeContext';
 import type { ParkSummary, RideVM } from '../ride-list';
 import { ArrowRightIcon, ClockIcon, SparkleIcon, StarIcon, TrendIcon } from './icons';
 import { Footer } from './Footer';
@@ -24,6 +26,9 @@ export function HomeScreen({
   onExplore: () => void;
   onPressRide: (id: string) => void;
 }) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
+
   return (
     <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
       <View style={styles.hero}>
@@ -38,7 +43,7 @@ export function HomeScreen({
 
         <View style={styles.ctaRow}>
           <Pressable onPress={onExplore}>
-            <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={styles.ctaPrimary}>
+            <LinearGradient colors={goldGradient(theme)} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={styles.ctaPrimary}>
               <Text style={styles.ctaPrimaryText}>Explore wait times</Text>
               <ArrowRightIcon size={18} />
             </LinearGradient>
@@ -56,7 +61,7 @@ export function HomeScreen({
           <View style={styles.picksCard}>
             <View style={styles.picksHead}>
               <View style={styles.picksTitleRow}>
-                <StarIcon size={16} />
+                <StarIcon size={16} color={theme.gold} />
                 <Text style={styles.picksTitle}>SHORTEST WAITS RIGHT NOW</Text>
               </View>
               <Text style={styles.picksHint}>tap to view</Text>
@@ -91,7 +96,7 @@ export function HomeScreen({
         {FEATURES.map(({ title, text, Icon }) => (
           <View key={title} style={styles.featureCard}>
             <View style={styles.featureIcon}>
-              <Icon size={22} />
+              <Icon size={22} color={theme.gold2} />
             </View>
             <Text style={styles.featureTitle}>{title}</Text>
             <Text style={styles.featureText}>{text}</Text>
@@ -120,7 +125,8 @@ export function HomeScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (theme: Theme) =>
+  StyleSheet.create({
   content: { paddingBottom: 8 },
   hero: { paddingHorizontal: 20, paddingTop: 34, alignItems: 'center' },
   h1: { textAlign: 'center', fontFamily: serifFamily },
@@ -247,4 +253,4 @@ const styles = StyleSheet.create({
   summaryText: { fontSize: 13.5, color: theme.ink2 },
   summaryStrong: { color: theme.ink, fontWeight: '800' },
   summaryDot: { color: theme.ink3 },
-});
+  });

@@ -9,9 +9,19 @@ import { Header, type Screen } from './src/components/Header';
 import { HomeScreen } from './src/components/HomeScreen';
 import { WaitTimesScreen } from './src/components/WaitTimesScreen';
 import { RideDetailScreen } from './src/components/RideDetailScreen';
-import { theme } from './src/theme';
+import { ThemeProvider, useTheme } from './src/ThemeContext';
 
 export default function App() {
+  return (
+    <ThemeProvider>
+      <AppContent />
+    </ThemeProvider>
+  );
+}
+
+function AppContent() {
+  const { theme, mode } = useTheme();
+
   const [data, setData] = useState<WaitTimesResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -78,7 +88,7 @@ export default function App() {
         locations={[0, 0.48, 1]}
         style={StyleSheet.absoluteFill}
       />
-      <StatusBar style="dark" />
+      <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
       <SafeAreaView style={styles.safe}>
         <Header active={screen} onNavigate={navigate} />
 
@@ -88,7 +98,7 @@ export default function App() {
           </View>
         ) : error ? (
           <View style={styles.center}>
-            <Text style={styles.error}>{error}</Text>
+            <Text style={[styles.error, { color: theme.busy }]}>{error}</Text>
           </View>
         ) : detailRideId ? (
           <RideDetailScreen
@@ -120,8 +130,8 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: theme.sky1 },
+  root: { flex: 1 },
   safe: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  error: { color: theme.busy, textAlign: 'center', fontSize: 15, lineHeight: 22 },
+  error: { textAlign: 'center', fontSize: 15, lineHeight: 22 },
 });

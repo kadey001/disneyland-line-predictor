@@ -1,8 +1,8 @@
 import Svg, { Circle, Line, Path, Polyline } from 'react-native-svg';
-import { theme } from '../theme';
 
 // SVG icons ported from the web app's inline <svg> glyphs, rendered with
-// react-native-svg so they match on native and in the Expo web preview.
+// react-native-svg so they match on native and in the Expo web preview. Colors
+// are passed in by callers (from the active theme) with neutral fallbacks.
 
 interface IconProps {
   size?: number;
@@ -10,7 +10,7 @@ interface IconProps {
 }
 
 // Four-point sparkle/star — the Line Magic brand mark.
-export function StarIcon({ size = 24, color = theme.gold }: IconProps) {
+export function StarIcon({ size = 24, color = '#e0a52e' }: IconProps) {
   return (
     <Svg viewBox="0 0 24 24" width={size} height={size}>
       <Path d="M12 2 L13.7 9.1 L21 11 L13.7 12.9 L12 22 L10.3 12.9 L3 11 L10.3 9.1 Z" fill={color} />
@@ -18,7 +18,7 @@ export function StarIcon({ size = 24, color = theme.gold }: IconProps) {
   );
 }
 
-export function ClockIcon({ size = 22, color = theme.gold2 }: IconProps) {
+export function ClockIcon({ size = 22, color = '#e0a52e' }: IconProps) {
   return (
     <Svg viewBox="0 0 24 24" width={size} height={size}>
       <Circle cx="12" cy="12" r="9" stroke={color} strokeWidth={2} fill="none" />
@@ -34,7 +34,7 @@ export function ClockIcon({ size = 22, color = theme.gold2 }: IconProps) {
   );
 }
 
-export function TrendIcon({ size = 22, color = theme.gold2 }: IconProps) {
+export function TrendIcon({ size = 22, color = '#e0a52e' }: IconProps) {
   return (
     <Svg viewBox="0 0 24 24" width={size} height={size}>
       <Polyline
@@ -57,7 +57,7 @@ export function TrendIcon({ size = 22, color = theme.gold2 }: IconProps) {
   );
 }
 
-export function SparkleIcon({ size = 22, color = theme.gold2 }: IconProps) {
+export function SparkleIcon({ size = 22, color = '#e0a52e' }: IconProps) {
   return (
     <Svg viewBox="0 0 24 24" width={size} height={size}>
       <Path d="M12 2 L13.6 9.2 L21 11 L13.6 12.8 L12 22 L10.4 12.8 L3 11 L10.4 9.2 Z" fill={color} />
@@ -65,7 +65,7 @@ export function SparkleIcon({ size = 22, color = theme.gold2 }: IconProps) {
   );
 }
 
-export function SearchIcon({ size = 18, color = theme.ink3 }: IconProps) {
+export function SearchIcon({ size = 18, color = '#7886a4' }: IconProps) {
   return (
     <Svg viewBox="0 0 24 24" width={size} height={size}>
       <Circle cx="11" cy="11" r="7" stroke={color} strokeWidth={2} fill="none" />
@@ -90,14 +90,21 @@ export function ArrowRightIcon({ size = 19, color = '#1a1330' }: IconProps) {
   );
 }
 
-export function HeartIcon({ size = 16, filled = false }: IconProps & { filled?: boolean }) {
-  const d = 'M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 1 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8Z';
+// Heart favorite: filled uses the gold accent, outline uses a muted ink color.
+export function HeartIcon({
+  size = 16,
+  filled = false,
+  accent = '#e0a52e',
+  outline = '#7886a4',
+}: IconProps & { filled?: boolean; accent?: string; outline?: string }) {
+  const d =
+    'M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 1 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8Z';
   return (
     <Svg viewBox="0 0 24 24" width={size} height={size}>
       <Path
         d={d}
-        fill={filled ? theme.gold : 'none'}
-        stroke={filled ? theme.gold : theme.ink3}
+        fill={filled ? accent : 'none'}
+        stroke={filled ? accent : outline}
         strokeWidth={filled ? 1.5 : 2}
       />
     </Svg>
@@ -105,7 +112,7 @@ export function HeartIcon({ size = 16, filled = false }: IconProps & { filled?: 
 }
 
 // Upward arrow glyph; rotate via the `rot` prop (0 up, 180 down, 90 flat).
-export function TrendArrowIcon({ size = 13, color = theme.ink3, rot = 0 }: IconProps & { rot?: number }) {
+export function TrendArrowIcon({ size = 13, color = '#7886a4', rot = 0 }: IconProps & { rot?: number }) {
   return (
     <Svg viewBox="0 0 24 24" width={size} height={size} style={{ transform: [{ rotate: `${rot}deg` }] }}>
       <Path d="M12 4 L19 14 L13.5 14 L13.5 20 L10.5 20 L10.5 14 L5 14 Z" fill={color} />
@@ -113,7 +120,7 @@ export function TrendArrowIcon({ size = 13, color = theme.ink3, rot = 0 }: IconP
   );
 }
 
-export function ChevronLeftIcon({ size = 17, color = theme.ink2 }: IconProps) {
+export function ChevronLeftIcon({ size = 17, color = '#43527a' }: IconProps) {
   return (
     <Svg viewBox="0 0 24 24" width={size} height={size}>
       <Polyline
@@ -129,12 +136,44 @@ export function ChevronLeftIcon({ size = 17, color = theme.ink2 }: IconProps) {
 }
 
 // Alert circle used by the detail screen's "unavailable" shell.
-export function AlertCircleIcon({ size = 28, color = theme.ink3 }: IconProps) {
+export function AlertCircleIcon({ size = 28, color = '#7886a4' }: IconProps) {
   return (
     <Svg viewBox="0 0 24 24" width={size} height={size}>
       <Circle cx="12" cy="12" r="9" stroke={color} strokeWidth={2} fill="none" />
       <Line x1="12" y1="7" x2="12" y2="13" stroke={color} strokeWidth={2} strokeLinecap="round" />
       <Circle cx="12" cy="16.5" r="0.6" fill={color} />
+    </Svg>
+  );
+}
+
+// Day/night toggle glyphs (web ThemeToggle).
+export function MoonIcon({ size = 18, color = '#e0a52e' }: IconProps) {
+  return (
+    <Svg viewBox="0 0 24 24" width={size} height={size}>
+      <Path
+        d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z"
+        stroke={color}
+        strokeWidth={2}
+        fill="none"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+export function SunIcon({ size = 18, color = '#e0a52e' }: IconProps) {
+  return (
+    <Svg viewBox="0 0 24 24" width={size} height={size}>
+      <Circle cx="12" cy="12" r="4.2" stroke={color} strokeWidth={2} fill="none" />
+      <Path
+        d="M12 2v2.4M12 19.6V22M4.2 4.2l1.7 1.7M18.1 18.1l1.7 1.7M2 12h2.4M19.6 12H22M4.2 19.8l1.7-1.7M18.1 5.9l1.7-1.7"
+        stroke={color}
+        strokeWidth={2}
+        fill="none"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </Svg>
   );
 }

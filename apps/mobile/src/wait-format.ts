@@ -1,16 +1,16 @@
 import type { RideHistoryEntry } from '@line-magic/shared';
-import { theme } from './theme';
+import type { Theme } from './theme';
 import { formatDateToChartAxis } from './utils';
 
 // Wait-time presentation helpers, ported from the web app's src/lib/wait-format.ts.
-// The mobile versions return concrete theme colors instead of CSS variables.
+// Color-returning helpers take the active Theme so they adapt to day/night.
 // Thresholds match the web: <=20 open, <=45 moderate, >45 busy.
 
 export function isOperating(status?: string | null): boolean {
   return status === 'OPERATING';
 }
 
-export function waitColor(v: number | null | undefined): string {
+export function waitColor(v: number | null | undefined, theme: Theme): string {
   if (v == null) return theme.down;
   if (v <= 20) return theme.open;
   if (v <= 45) return theme.mod;
@@ -25,12 +25,16 @@ export interface StatusMeta {
 }
 
 // Compact status pill metadata. Real data is effectively OPERATING vs not.
-export function statusMeta(status: string | undefined | null, waitTime: number | null): StatusMeta {
+export function statusMeta(
+  status: string | undefined | null,
+  waitTime: number | null,
+  theme: Theme,
+): StatusMeta {
   const open = isOperating(status) && waitTime !== null && waitTime !== undefined;
   if (isOperating(status)) {
-    return { isOpen: open, label: 'Open', color: theme.open, bg: 'rgba(39,168,119,0.13)' };
+    return { isOpen: open, label: 'Open', color: theme.open, bg: 'rgba(39,168,119,0.15)' };
   }
-  return { isOpen: false, label: 'Closed', color: theme.down, bg: 'rgba(154,166,188,0.16)' };
+  return { isOpen: false, label: 'Closed', color: theme.down, bg: 'rgba(128,148,179,0.18)' };
 }
 
 // Big number shown on a card: the wait, or an em-dash when unavailable.
@@ -52,6 +56,7 @@ export interface MeasuredMeta {
 export function measuredMeta(
   posted: number | null | undefined,
   measured: number | null | undefined,
+  theme: Theme,
 ): MeasuredMeta | null {
   if (measured === null || measured === undefined) return null;
   if (posted === null || posted === undefined) {
@@ -118,7 +123,7 @@ export interface TrendInfo {
 }
 
 // How the line is moving: latest vs ~30 min earlier, mirroring the web's ±6%.
-export function trendInfo(history: RideHistoryEntry[]): TrendInfo | null {
+export function trendInfo(history: RideHistoryEntry[], theme: Theme): TrendInfo | null {
   const pts = (history ?? []).filter((h) => h.waitTime !== null && h.waitTime !== undefined);
   if (pts.length < 2) return null;
   const last = pts[pts.length - 1];

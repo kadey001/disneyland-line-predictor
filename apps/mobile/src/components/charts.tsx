@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { View, type LayoutChangeEvent } from 'react-native';
+import { Dimensions, View, type LayoutChangeEvent } from 'react-native';
 import Svg, {
   Circle,
   Defs,
@@ -11,7 +11,8 @@ import Svg, {
   Text as SvgText,
 } from 'react-native-svg';
 import type { ForecastEntry, RideHistoryEntry } from '@line-magic/shared';
-import { theme } from '../theme';
+import type { Theme } from '../theme';
+import { useTheme } from '../ThemeContext';
 import type { WaitTimeTrend } from '../trend-calculator';
 import { waitColor } from '../wait-format';
 import { formatDateToChartAxis } from '../utils';
@@ -24,7 +25,6 @@ const GUTTER_LEFT = 36; // y-axis labels
 const GUTTER_BOTTOM = 22; // x-axis labels
 const PAD_TOP = 8;
 const PAD_RIGHT = 8;
-const GRID = 'rgba(40,60,110,0.10)';
 
 // Round a raw step up to a "nice" 5-multiple so gridline values read cleanly.
 function niceStep(raw: number): number {
@@ -55,10 +55,16 @@ function xLabelIndices(n: number): number[] {
 }
 
 // Measures its own width and renders the chart at the given aspect ratio.
+// Seeds an estimated width from the window so the chart paints on the first
+// render (screen padding ~16 + panel padding ~18 each side ≈ 68); onLayout then
+// corrects it to the exact measured width.
 function useChartLayout(aspect: number, minHeight: number) {
-  const [width, setWidth] = useState(0);
+  const [width, setWidth] = useState(() => Math.max(0, Dimensions.get('window').width - 68));
   const height = Math.max(minHeight, width / aspect);
-  const onLayout = (e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width);
+  const onLayout = (e: LayoutChangeEvent) => {
+    const w = e.nativeEvent.layout.width;
+    if (w > 0) setWidth(w);
+  };
   return { width, height, onLayout };
 }
 
@@ -67,18 +73,20 @@ function Frame({
   height,
   scale,
   labels,
+  theme,
 }: {
   width: number;
   height: number;
   scale: Scale;
   labels: { x: number; text: string }[];
+  theme: Theme;
 }) {
   const plotH = height - PAD_TOP - GUTTER_BOTTOM;
   const y = (v: number) => PAD_TOP + plotH * (1 - (v - scale.yMin) / (scale.yMax - scale.yMin));
   return (
     <>
       {scale.ticks.map((t) => (
-        <Line key={t} x1={GUTTER_LEFT} y1={y(t)} x2={width - PAD_RIGHT} y2={y(t)} stroke={GRID} strokeWidth={1} />
+        <Line key={t} x1={GUTTER_LEFT} y1={y(t)} x2={width - PAD_RIGHT} y2={y(t)} stroke={theme.grid} strokeWidth={1} />
       ))}
       {scale.ticks.map((t) => (
         <SvgText key={`l${t}`} x={GUTTER_LEFT - 8} y={y(t) + 4} fontSize={11} fill={theme.ink3} textAnchor="end">
@@ -103,6 +111,7 @@ function Frame({
 
 /** "Wait time through the day" — bars colored by wait level. */
 export function WaitTimeBarChart({ history }: { history: RideHistoryEntry[] }) {
+  const { theme } = useTheme();
   const { width, height, onLayout } = useChartLayout(2.3, 220);
 
   const data = history ?? [];
@@ -130,7 +139,7 @@ export function WaitTimeBarChart({ history }: { history: RideHistoryEntry[] }) {
     <View onLayout={onLayout} style={{ width: '100%' }}>
       {width > 0 && (
         <Svg width={width} height={height}>
-          <Frame width={width} height={height} scale={scale} labels={labels} />
+          <Frame width={width} height={height} scale={scale} labels={labels} theme={theme} />
           {data.map((h, i) => {
             if (h.waitTime === null || h.waitTime === undefined) return null;
             const top = y(h.waitTime);
@@ -144,7 +153,7 @@ export function WaitTimeBarChart({ history }: { history: RideHistoryEntry[] }) {
                 width={barW}
                 height={barH}
                 rx={Math.min(3, barW / 2)}
-                fill={waitColor(h.waitTime)}
+                fill={waitColor(h.waitTime, theme)}
               />
             );
           })}
@@ -156,6 +165,7 @@ export function WaitTimeBarChart({ history }: { history: RideHistoryEntry[] }) {
 
 /** "How the line is moving" — minute-over-minute delta as a gold line + area. */
 export function TrendAreaChart({ trends }: { trends: WaitTimeTrend[] }) {
+  const { theme } = useTheme();
   const { width, height, onLayout } = useChartLayout(3, 180);
 
   const data = trends ?? [];
@@ -192,7 +202,7 @@ export function TrendAreaChart({ trends }: { trends: WaitTimeTrend[] }) {
               <Stop offset="1" stopColor={theme.gold} stopOpacity={0} />
             </LinearGradient>
           </Defs>
-          <Frame width={width} height={height} scale={scale} labels={labels} />
+          <Frame width={width} height={height} scale={scale} labels={labels} theme={theme} />
           <Line
             x1={GUTTER_LEFT}
             y1={y(0)}
@@ -212,6 +222,7 @@ export function TrendAreaChart({ trends }: { trends: WaitTimeTrend[] }) {
 
 /** "Predicted wait ahead" — model forecast line with dots. */
 export function ForecastLineChart({ forecast }: { forecast: ForecastEntry[] }) {
+  const { theme } = useTheme();
   const { width, height, onLayout } = useChartLayout(3, 180);
 
   const data = forecast ?? [];
@@ -238,7 +249,7 @@ export function ForecastLineChart({ forecast }: { forecast: ForecastEntry[] }) {
     <View onLayout={onLayout} style={{ width: '100%' }}>
       {width > 0 && (
         <Svg width={width} height={height}>
-          <Frame width={width} height={height} scale={scale} labels={labels} />
+          <Frame width={width} height={height} scale={scale} labels={labels} theme={theme} />
           <Path d={line} fill="none" stroke={theme.gold} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
           {data.map((f, i) => (
             <Circle key={i} cx={x(i)} cy={y(f.waitTime)} r={3} fill={theme.gold} />

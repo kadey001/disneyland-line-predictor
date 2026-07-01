@@ -10,7 +10,8 @@ import {
 } from 'react-native';
 import type { RideHistoryEntry, WaitTimesResponse } from '@line-magic/shared';
 import { client } from '../api';
-import { serifFamily, theme } from '../theme';
+import { serifFamily, type Theme } from '../theme';
+import { useTheme } from '../ThemeContext';
 import { buildRideList } from '../ride-list';
 import { rideStats, statusMeta, waitColor } from '../wait-format';
 import { calculateWaitTimeTrends } from '../trend-calculator';
@@ -63,6 +64,8 @@ export function RideDetailScreen({
   onToggleFav: (id: string) => void;
   onBack: () => void;
 }) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
   const [data, setData] = useState<WaitTimesResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -110,7 +113,7 @@ export function RideDetailScreen({
 
   const backLink = (
     <Pressable style={styles.back} onPress={onBack} hitSlop={8}>
-      <ChevronLeftIcon size={17} />
+      <ChevronLeftIcon size={17} color={theme.ink2} />
       <Text style={styles.backText}>All attractions</Text>
     </Pressable>
   );
@@ -139,7 +142,7 @@ export function RideDetailScreen({
     );
   }
 
-  const status = statusMeta(ride.status, ride.waitTime);
+  const status = statusMeta(ride.status, ride.waitTime, theme);
   const hasData = ride.isOpen && stats.hasData;
   const current = ride.waitTime ?? stats.current;
   const trendText =
@@ -171,7 +174,7 @@ export function RideDetailScreen({
           </View>
         </View>
         <Pressable style={styles.saveBtn} onPress={() => onToggleFav(ride.id)}>
-          <HeartIcon size={17} filled={saved} />
+          <HeartIcon size={17} filled={saved} accent={theme.gold} outline={theme.ink2} />
           <Text style={styles.saveText}>{saved ? 'Saved' : 'Save'}</Text>
         </Pressable>
       </View>
@@ -182,7 +185,7 @@ export function RideDetailScreen({
             <View style={[styles.statCard, styles.statCardNow]}>
               <Text style={styles.statLabel}>RIGHT NOW</Text>
               <View style={styles.statValueRow}>
-                <Text style={[styles.statValueBig, { color: waitColor(current) }]}>{current}</Text>
+                <Text style={[styles.statValueBig, { color: waitColor(current, theme) }]}>{current}</Text>
                 <Text style={styles.statUnit}>min</Text>
               </View>
             </View>
@@ -259,6 +262,8 @@ export function RideDetailScreen({
 }
 
 function LegendDot({ color, label }: { color: string; label: string }) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
   return (
     <View style={styles.legendItem}>
       <View style={[styles.legendDot, { backgroundColor: color }]} />
@@ -268,10 +273,12 @@ function LegendDot({ color, label }: { color: string; label: string }) {
 }
 
 function ClosedShell({ title, message }: { title: string; message: string }) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
   return (
     <View style={styles.closedShell}>
       <View style={styles.closedIcon}>
-        <AlertCircleIcon size={28} />
+        <AlertCircleIcon size={28} color={theme.ink3} />
       </View>
       <Text style={styles.closedTitle}>{title}</Text>
       <Text style={styles.closedText}>{message}</Text>
@@ -279,7 +286,8 @@ function ClosedShell({ title, message }: { title: string; message: string }) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (theme: Theme) =>
+  StyleSheet.create({
   content: { paddingHorizontal: 16, paddingTop: 20, paddingBottom: 20 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   back: {
@@ -431,4 +439,4 @@ const styles = StyleSheet.create({
   },
   closedTitle: { fontFamily: serifFamily, fontSize: 27, color: theme.ink, marginBottom: 6 },
   closedText: { fontSize: 15, color: theme.ink3, maxWidth: 380, textAlign: 'center', lineHeight: 22 },
-});
+  });

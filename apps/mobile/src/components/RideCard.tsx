@@ -1,6 +1,8 @@
+import { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { serifFamily, theme } from '../theme';
+import { serifFamily, type Theme } from '../theme';
+import { useTheme } from '../ThemeContext';
 import type { RideVM } from '../ride-list';
 import { measuredMeta, sparkPath, statusMeta, trendInfo, waitColor, waitLabel } from '../wait-format';
 import { HeartIcon, TrendArrowIcon } from './icons';
@@ -20,12 +22,15 @@ export function RideCard({
   onToggleFav: (id: string) => void;
   onPress?: (id: string) => void;
 }) {
-  const status = statusMeta(ride.status, ride.waitTime);
+  const { theme } = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
+
+  const status = statusMeta(ride.status, ride.waitTime, theme);
   const showWait = status.isOpen && ride.waitTime !== null;
-  const color = waitColor(showWait ? ride.waitTime : null);
+  const color = waitColor(showWait ? ride.waitTime : null, theme);
   const spark = showWait ? sparkPath(ride.history) : '';
-  const trend = showWait ? trendInfo(ride.history) : null;
-  const measured = measuredMeta(ride.waitTime, ride.measuredWait);
+  const trend = showWait ? trendInfo(ride.history, theme) : null;
+  const measured = measuredMeta(ride.waitTime, ride.measuredWait, theme);
 
   return (
     <Pressable style={styles.card} onPress={() => onPress?.(ride.id)}>
@@ -44,7 +49,7 @@ export function RideCard({
           style={styles.favButton}
           accessibilityLabel={isFav ? 'Remove favorite' : 'Save favorite'}
         >
-          <HeartIcon size={16} filled={isFav} />
+          <HeartIcon size={16} filled={isFav} accent={theme.gold} outline={theme.ink3} />
         </Pressable>
       </View>
 
@@ -96,7 +101,8 @@ export function RideCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (theme: Theme) =>
+  StyleSheet.create({
   card: {
     backgroundColor: theme.card,
     borderRadius: 20,
@@ -195,4 +201,4 @@ const styles = StyleSheet.create({
   measuredValue: { fontSize: 13, fontWeight: '700', color: theme.ink2, fontVariant: ['tabular-nums'] },
   measuredDivider: { width: 3, height: 3, borderRadius: 2, backgroundColor: theme.ink3 },
   measuredLabel: { fontSize: 12.5, fontWeight: '600' },
-});
+  });

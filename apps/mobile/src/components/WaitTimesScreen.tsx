@@ -10,7 +10,8 @@ import {
   View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { GOLD_GRADIENT, serifFamily, theme } from '../theme';
+import { goldGradient, serifFamily, type Theme } from '../theme';
+import { useTheme } from '../ThemeContext';
 import { PARKS } from '../parks';
 import type { RideVM } from '../ride-list';
 import { RideCard } from './RideCard';
@@ -46,6 +47,8 @@ export function WaitTimesScreen({
   refreshing: boolean;
   onRefresh: () => void;
 }) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
   const [q, setQ] = useState('');
   const [sort, setSort] = useState<SortKey>('short');
   const [park, setPark] = useState<string>('all');
@@ -81,7 +84,7 @@ export function WaitTimesScreen({
 
       <View style={styles.searchWrap}>
         <View style={styles.searchIcon}>
-          <SearchIcon size={18} />
+          <SearchIcon size={18} color={theme.ink3} />
         </View>
         <TextInput
           value={q}
@@ -98,7 +101,7 @@ export function WaitTimesScreen({
           return (
             <Pressable key={s.key} onPress={() => setSort(s.key)} style={styles.segWrap}>
               {active ? (
-                <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={styles.seg}>
+                <LinearGradient colors={goldGradient(theme)} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={styles.seg}>
                   <Text style={styles.segTextActive}>{s.label}</Text>
                 </LinearGradient>
               ) : (
@@ -175,6 +178,8 @@ function Chip({
   gold?: boolean;
   onPress: () => void;
 }) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
   const inner = (
     <>
       <View style={[styles.chipDot, { backgroundColor: hue }]} />
@@ -185,7 +190,7 @@ function Chip({
   if (active && gold) {
     return (
       <Pressable onPress={onPress} style={styles.chipWrap}>
-        <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={styles.chip}>
+        <LinearGradient colors={goldGradient(theme)} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={styles.chip}>
           {inner}
         </LinearGradient>
       </Pressable>
@@ -201,7 +206,8 @@ function Chip({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (theme: Theme) =>
+  StyleSheet.create({
   list: { paddingHorizontal: 16, paddingTop: 24, paddingBottom: 20 },
   h2: { fontFamily: serifFamily, fontWeight: '700', fontSize: 34, color: theme.ink, letterSpacing: -0.3 },
   sub: { marginTop: 7, color: theme.ink2, fontSize: 15 },
@@ -250,4 +256,4 @@ const styles = StyleSheet.create({
   empty: { alignItems: 'center', paddingVertical: 60, paddingHorizontal: 20 },
   emptyTitle: { fontFamily: serifFamily, fontSize: 26, color: theme.ink2, marginBottom: 6 },
   emptyText: { fontSize: 15, color: theme.ink3 },
-});
+  });

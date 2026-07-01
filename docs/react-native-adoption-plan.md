@@ -255,8 +255,18 @@ Backend ingest (built + tested here; not yet deployed/applied):
       - `tsc --noEmit` clean; **verified in the Expo web preview** at phone + desktop widths — all
         three screens, nav/back, sort/filter, range filter recompute (4H ↔ Full Day), favorite
         toggle, and both charts on live data (flat + busy rides); no console errors.
-      - Deferred (noted, not blocking): a real webfont (Cormorant) + gradient hero text, dark-mode
-        toggle, favorites persistence (currently in-memory; needs AsyncStorage), and chart
+      - **Dark mode**: light + dark palettes (`theme.ts`) ported from the web `:root` / `.dark`
+        themes, a `ThemeProvider`/`useTheme` context, and the Moon/Sun toggle in the header —
+        defaults to night to match the web. Every screen's styles are `makeStyles(theme)` factories;
+        the color-returning `wait-format` helpers (`waitColor`/`statusMeta`/`trendInfo`/`measuredMeta`)
+        and the SVG charts take the active theme, so status greens/ambers, sky gradient, and chart
+        bars/axes all adapt. Verified via computed styles (screenshots were wedged this session):
+        toggling flips hero ink #f7f0e1↔#222c47, gold, sky gradient, card backgrounds, and the
+        dark-palette status green (#63d6a6) across Home / Grid / Detail; charts render 40 bars + 16
+        axis labels in dark. Also hardened `useChartLayout` to seed an estimated width so charts
+        paint on first render instead of waiting on `onLayout`.
+      - Deferred (noted, not blocking): a real webfont (Cormorant) + gradient hero text, favorites +
+        theme-choice persistence (currently in-memory; needs AsyncStorage), and chart
         press-to-inspect tooltips (web has hover tooltips).
 - [x] Web viewer: ride cards now show the crowd-measured "Actual Xm · matches posted / ~Xm
       shorter / ~Xm longer" row (same logic as mobile, CSS-var colors). Types are optional/additive
