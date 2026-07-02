@@ -280,11 +280,32 @@ Backend ingest (built + tested here; not yet deployed/applied):
 - [ ] Mobile detail screen / charts: measured-vs-posted history chart (`groupedMeasuredWaits`) once
       `expo-router` + a charting lib land.
 
-Mobile sensing (needs your EAS + Apple/Google accounts + transistorsoft license):
+Mobile sensing:
 
-- [ ] EAS development-build config; add `@transistorsoft/react-native-background-geolocation` config
-      plugin; verify a dev build compiles (the core de-risk).
-- [ ] On-device state machine, native DSP/vibration/activity modules, geofences, journey upload.
+- [x] **Sensing core in pure TS** (`packages/shared/src/sensing/` — buildable/testable without the
+      native layer, per the architecture's "keep the decision logic pure TS" rule):
+      - `state-machine.ts`: the §5.3 FSM as a pure reducer (`reduceSensing`) — IDLE → NEAR_QUEUE
+        (geofence enter, tier 2) → IN_QUEUE (stop-and-go confirmed, tier 3; `queueEnteredAt`) →
+        BOARDING (vibration candidate; `boardedAt`) → emit → IDLE (tier 1). Handles abandon paths
+        (geofence exit = `left_geofence`, 4h dwell cap, sub-minute noise), vibration
+        rejection/confirm-timeout reverts, NEAR_QUEUE re-anchoring, bounded NEAR_QUEUE window
+        (§5.5), out-of-phase sensor stragglers as no-ops, and geofence exit during BOARDING
+        (vibration — not location — terminates the journey, §5.1). Includes v1 `fuseConfidence`
+        (base 0.2 + 0.35·periodicity + 0.45·vibration) and conservative duration-based
+        `classifyEntryMethod` LL tagging (§5.7). Timeouts via injected TICK events — fully
+        deterministic. Plus a thin stateful `QueueSensingMachine` wrapper.
+      - `upload-queue.ts`: durable `JourneyUploadQueue` — injected KV storage (AsyncStorage later,
+        in-memory in tests) + injected submit; passive (glue calls `flush()` on reconnect);
+        per-item exponential backoff, max-attempts/max-age drops, immediate drop on permanent 4xx,
+        dedup by (rideId, queueEnteredAt); `journeyToPayload` (server recomputes the wait).
+      - **34 vitest tests** (fixture-trace replays + queue behaviors) green; `packages/shared` +
+        mobile typechecks clean.
+- [ ] Native glue (needs your EAS + Apple/Google accounts + transistorsoft license): EAS
+      development-build config; add `@transistorsoft/react-native-background-geolocation` config
+      plugin; verify a dev build compiles (the core de-risk). Then adapters that translate
+      geofence/motion callbacks + accel DSP into the sensing events, geofence configs for the ~3
+      launch rides, AsyncStorage queue glue, device-hash generation, and the "I'm in line now"
+      self-label debug button.
 
 ---
 
