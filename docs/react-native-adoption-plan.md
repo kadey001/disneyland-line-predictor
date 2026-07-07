@@ -287,6 +287,32 @@ Backend ingest (built + tested here; not yet deployed/applied):
 - [ ] Mobile detail screen / charts: measured-vs-posted history chart (`groupedMeasuredWaits`) once
       `expo-router` + a charting lib land.
 
+Phase 0 prediction model (parallel backend track, design doc §9/§12):
+
+- [x] **Training pipeline** (`ml/` — Python/LightGBM, venv-local, artifacts gitignored): two-stage
+      per §9.2 — (1) daily crowd-index GBM (park-wide daily median posted wait regressed on
+      calendar features: day-of-week, cyclical day-of-year, CA holiday flags, school-break windows;
+      percentile-ranked to a stable 0–10 index; `attendance.csv` correctly *not* used — no Disney
+      parks in it), (2) three intraday **quantile** GBMs (P25/P50/P75) predicting posted wait at
+      `t0 + horizon` (30/60/120/240 min) from posted-now, 60-min trend, time-of-day (cyclical),
+      ride id, calendar flags, and the crowd index. Trained on `ride-data/disney_wait_times.csv`
+      (DCA, Jul 2024–Jun 2025 → ~120k grid slots, 6 filtered rides).
+      **Backtest (temporal split, last 10 weeks held out): beats posted-as-prediction at every
+      horizon — MAE improvement 7.1% @30m, 19.5% @60m, 29.0% @120m, 35.8% @240m; P25–P75 coverage
+      47.5–49.8% (calibrated ≈50%).** That satisfies the §12 Phase 0 exit criterion vs. baseline
+      (a); baseline (b) (upstream forecast) isn't in the CSV and needs live `forecast` history to
+      compare. Report + feature importances in `ml/artifacts/backtest_report.json`.
+- [x] **Batch prediction job** (`ml/predict.py`): reads last 2h of `ride_data_history` (DCA rides,
+      OPERATING only), computes features + today's crowd index, upserts P50/P25/P75 into
+      `ride_prediction` (idempotent on the PK; `inflated_flag`/`drop_soon_score` are Phase 2/3 —
+      written as false/0). Park-hours guard; DCA-only until Disneyland's live history is deep
+      enough to train. Artifact-loading + inference smoke-tested; DB path needs `DATABASE_URL`.
+- [ ] Schedule the job (Cloud Run Job vs. Vertex AI still the open decision in §9 below; a
+      Cloud Run Job on a ~15-min Cloud Scheduler is the cheap default) and rebuild artifacts
+      wherever it runs (`ml/train.py`, one command).
+- [ ] Serve predictions: `wait-times-api` joins `ride_prediction` onto `/wait-times` (same
+      supplementary pattern as rollups); web + mobile "predicted wait ahead" panels read it.
+
 Mobile sensing:
 
 - [x] **Sensing core in pure TS** (`packages/shared/src/sensing/` — buildable/testable without the
