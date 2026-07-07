@@ -17,7 +17,47 @@ writes them to the `ride_prediction` table for `wait-times-api` to serve.
 
 Trained on `ride-data/disney_wait_times.csv` (DCA, Jul 2024–Jun 2025,
 ~120k grid slots over the 6 filtered rides). Disneyland Park has no historical
-CSV; it joins once live `ride_data_history` is deep enough.
+CSV; it trains instead on our own live collection — see "Disneyland Park" below.
+
+## Disneyland Park (Plan 2 — our own live collection)
+
+Disneyland's 11 filtered rides have no public dataset with both current wait
+levels and the modern attractions (Rise of the Resistance, Tiana's, Runaway
+Railway, Smugglers Run). Instead we train on our own `ride_data_history`, pulled
+via the public `wait-times-api` (`live_data.py`, no DB needed). Collection is
+continuously dense only from **~2026-05-08** (`DENSE_SINCE`; Dec 2025–Apr 2026
+is a collection gap), so ~8 weeks are usable today — past the design doc's
+day-of-week threshold, ~1 month short of its 3-month GBM bar (clears ~mid-Aug
+2026 if collection stays continuous).
+
+`train_dl_v0.py` walk-forward backtests two model arms on that data, both vs the
+persistence baseline:
+
+| Horizon | Climatology (`model_v0.py`) | **GBM** (same recipe as DCA) |
+|---|---|---|
+| 30 min | −75% | −13% |
+| 60 min | −54% | −2% (tie) |
+| 120 min | −30% | **+11%** (worst fold +3.5%) |
+| 240 min | −5% | **+26%** (worst fold +19.5%) |
+
+Findings:
+
+- **The GBM already beats persistence at the 2–4h planning horizons on 8 weeks
+  of our own data**, for all 11 rides including the four no external dataset
+  covers — the same shape as DCA (edge grows with horizon; ~tie at short range
+  where the current posted wait is near-optimal). This validates Plan 2's whole
+  live→model path ahead of the 3-month mark. Short horizons should firm up as
+  the window grows.
+- **A pure climatology loses to persistence everywhere** — it ignores the
+  current wait, and recent DL waits are stable enough (persistence MAE 7–14 min)
+  that the current number is very hard to beat. So climatology is *not* a
+  "predicted wait ahead" model. Its one real use is the **horizon-free
+  "typical wait / best time to ride"** surface (design doc Problem C), where
+  there is no current number to persist — `train_dl_v0.py` prints Big Thunder's
+  typical daily curve as a demo of that.
+
+Run: `.venv/Scripts/python train_dl_v0.py [--refresh]` (caches the API pull
+under `artifacts/`).
 
 ## Usage
 
@@ -25,28 +65,56 @@ CSV; it joins once live `ride_data_history` is deep enough.
 python -m venv .venv
 .venv/Scripts/pip install -r requirements.txt
 
-# Train + backtest (writes artifacts/ and prints the report)
+# Train + single-holdout sanity backtest (writes artifacts/, prints the report)
 .venv/Scripts/python train.py
+
+# Full walk-forward (rolling-origin) evaluation across the whole year
+.venv/Scripts/python backtest.py
 
 # Batch prediction job — run every ~15 min during park hours
 DATABASE_URL=postgres://... .venv/Scripts/python predict.py
 ```
 
-## Backtest (temporal split, last 10 weeks held out)
+## Effectiveness
 
-Exit criterion (§12 Phase 0): beat posted-as-prediction on backtests. Met at
-every horizon. (The second baseline, the upstream forecast, is not present in
-the CSV and can only be compared once live `forecast` history accumulates.)
+Two backtests, both temporal-only (never random splits on a time series — §9.6):
+`train.py` holds out the last 10 weeks once; `backtest.py` does the honest
+version — 5 expanding-window folds (train ≥18w → test the next 6w, step 6w),
+retraining the full pipeline each fold so we see whether the edge is stable
+across the year or an artifact of one window.
 
-| Horizon | Model MAE | Persistence MAE | Improvement | P25–P75 coverage |
-|---|---|---|---|---|
-| 30 min | 11.60 | 12.49 | 7.1% | 48.9% |
-| 60 min | 13.43 | 16.68 | 19.5% | 47.5% |
-| 120 min | 14.47 | 20.37 | 29.0% | 49.2% |
-| 240 min | 15.66 | 24.38 | 35.8% | 49.8% |
+### Walk-forward summary (5 folds, mean across folds)
 
-Coverage ≈ 50% means the P25–P75 interval is calibrated. Backtests are
-temporal-split only — never random splits on time series (§9.6).
+| Horizon | Model MAE | Persistence MAE | vs persistence (mean) | Worst fold | vs climatology | Coverage |
+|---|---|---|---|---|---|---|
+| 30 min | 11.32 | 11.78 | +3.7% | **−2.7%** | +37% | 47% |
+| 60 min | 13.18 | 15.53 | +14.6% | +7.1% | +30% | 45% |
+| 120 min | 14.33 | 18.93 | +23.5% | +10.6% | +28% | 45% |
+| 240 min | 15.60 | 22.34 | +29.1% | +14.4% | +18% | 44% |
+
+What this says, honestly:
+
+- **The model's value is at planning horizons (60 min+), and it is robust
+  there** — it beats posted-as-prediction in *every* fold at 60/120/240 min,
+  and the edge widens with horizon (persistence decays as the posted number goes
+  stale; the model doesn't). This is the "predicted wait ahead / best time to
+  ride" use case, and it clears the §12 Phase 0 exit criterion vs. baseline (a).
+- **At 30 min it's a wash** — roughly tied with persistence, slightly *worse* in
+  2 of 5 folds. Expected: at short range the current posted wait is already a
+  near-optimal predictor, so there's little to add. Don't ship a 30-min forecast
+  as an improvement; just show the live number there.
+- **It beats a climatology lookup (ride × day-of-week × target-hour) at every
+  horizon and fold (+18–37%)**, strongest at short range — confirming the GBM
+  genuinely uses the live posted signal, not just a seasonal average.
+- **Caveat — intervals run slightly narrow:** P25–P75 coverage averages ~44–47%
+  vs. the 50% target (the single holdout looked calibrated at ~50% only because
+  it landed on a favorable window). The bands are mildly overconfident; widen
+  the trained quantiles (e.g. P15/P85) or add data before leaning on them.
+
+The second design-doc baseline (upstream forecast) isn't in the CSV and needs
+live `forecast` history to compare.
+
+Full per-fold numbers: `artifacts/walkforward_report.json`.
 
 ## Notes
 
