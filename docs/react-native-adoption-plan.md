@@ -217,9 +217,16 @@ Backend ingest (built + tested here; not yet deployed/applied):
       workflow) and redeploy `live-data-collector-service` so `/observations` + `/rollup` are live;
       add a **Cloud Scheduler** job hitting `POST /rollup` (~every 15–30 min), same pattern as
       `/collect`.
-- [ ] Attestation verification (Play Integrity / App Attest) + per-device rate limiting — `TODO` in
-      the observations handler (design doc §7.3). `/rollup` likewise needs scheduler-only access
-      (Cloud Run IAM / OIDC) — `TODO` in the handler.
+- [x] Per-device rate limiting on `/observations` (design doc §7.3): DB-backed caps (8/hour,
+      30/day per device hash — generous vs. the ~7 boardings/hour physical max) checked with one
+      indexed query (`CountRecentByDevice`, new `(device_hash, created_at)` index + migration
+      `20260707000000_add_observation_device_rate_index`). Breaches return **429 + Retry-After**,
+      which the app's upload queue already treats as transient-with-backoff, so a legitimate
+      offline burst lands across windows while floods are rejected. Pure `CheckObservationRate`
+      unit-tested; exact across Cloud Run instances (DB-backed, not in-memory).
+- [ ] Attestation verification (Play Integrity / App Attest) — `TODO` in the observations handler;
+      needs the store accounts. `/rollup` likewise needs scheduler-only access (Cloud Run IAM /
+      OIDC) — `TODO` in the handler.
 - [x] Serving: `wait-times-api` `/wait-times` now joins `measured_wait_rollup` onto the response —
       additive `groupedMeasuredWaits` series (parallel to `groupedRidesHistory`) + a `measuredWait`
       (latest bucket P50) on each live entry. Rollup reads share the history repo's pool (no second

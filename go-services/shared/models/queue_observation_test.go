@@ -66,6 +66,34 @@ func TestMeasuredSeconds(t *testing.T) {
 	}
 }
 
+func TestCheckObservationRate(t *testing.T) {
+	tests := []struct {
+		name          string
+		hourCount     int
+		dayCount      int
+		wantAllowed   bool
+		wantRetrySecs float64
+	}{
+		{"fresh device", 0, 0, true, 0},
+		{"under both caps", MaxObservationsPerHour - 1, MaxObservationsPerDay - 1, true, 0},
+		{"at hourly cap", MaxObservationsPerHour, MaxObservationsPerHour, false, 3600},
+		{"at daily cap", 0, MaxObservationsPerDay, false, 86400},
+		{"daily cap wins over hourly", MaxObservationsPerHour, MaxObservationsPerDay, false, 86400},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := CheckObservationRate(tt.hourCount, tt.dayCount)
+			if got.Allowed != tt.wantAllowed {
+				t.Errorf("Allowed = %v, want %v", got.Allowed, tt.wantAllowed)
+			}
+			if !tt.wantAllowed && got.RetryAfter.Seconds() != tt.wantRetrySecs {
+				t.Errorf("RetryAfter = %v, want %vs", got.RetryAfter, tt.wantRetrySecs)
+			}
+		})
+	}
+}
+
 func TestEntryMethodValid(t *testing.T) {
 	valid := []QueueEntryMethod{EntryStandby, EntryLightningLane, EntrySingleRider}
 	for _, m := range valid {

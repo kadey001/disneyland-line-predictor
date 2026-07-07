@@ -49,6 +49,24 @@ func (r *QueueObservationRepository) InsertObservation(ctx context.Context, p *m
 	return id, nil
 }
 
+// CountRecentByDevice returns how many observations a device has submitted in
+// the trailing hour and trailing 24 hours (one indexed query — see the
+// (device_hash, created_at) index). Used for the per-device rate caps
+// (design doc §7.3).
+func (r *QueueObservationRepository) CountRecentByDevice(ctx context.Context, deviceHash string) (hourCount, dayCount int, err error) {
+	const query = `
+		SELECT
+			COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '1 hour'),
+			COUNT(*)
+		FROM queue_observation
+		WHERE device_hash = $1 AND created_at > NOW() - INTERVAL '24 hours'`
+
+	if err := r.pool.QueryRow(ctx, query, deviceHash).Scan(&hourCount, &dayCount); err != nil {
+		return 0, 0, fmt.Errorf("failed to count recent observations for device: %w", err)
+	}
+	return hourCount, dayCount, nil
+}
+
 // Close releases the connection pool.
 func (r *QueueObservationRepository) Close() error {
 	if r.pool != nil {

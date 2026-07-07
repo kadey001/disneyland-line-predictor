@@ -28,6 +28,37 @@ func (m QueueEntryMethod) Valid() bool {
 // longer is treated as a sensing artifact and rejected at ingest.
 const MaxPlausibleWait = 4 * time.Hour
 
+// Per-device rate caps (design doc §7.3). Set well above what a single guest
+// can physically produce — even a rope-drop walk-on re-rider tops out around
+// 7 boardings/hour — so legitimate superfans clear them while floods do not.
+// A device that trips a cap receives 429; the app's durable upload queue
+// treats that as transient and retries with backoff, so a legitimate burst
+// (a day's journeys flushed on reconnect) lands within a couple of windows.
+const (
+	MaxObservationsPerHour = 8
+	MaxObservationsPerDay  = 30
+)
+
+// RateLimitResult describes whether a device may submit another observation.
+type RateLimitResult struct {
+	Allowed bool
+	// RetryAfter is a client hint for how long to back off when not allowed.
+	RetryAfter time.Duration
+}
+
+// CheckObservationRate applies the per-device caps to recent-submission counts
+// (as counted BEFORE inserting the new observation). Pure so it is testable
+// without a database; the repository supplies the counts.
+func CheckObservationRate(hourCount, dayCount int) RateLimitResult {
+	if dayCount >= MaxObservationsPerDay {
+		return RateLimitResult{Allowed: false, RetryAfter: 24 * time.Hour}
+	}
+	if hourCount >= MaxObservationsPerHour {
+		return RateLimitResult{Allowed: false, RetryAfter: time.Hour}
+	}
+	return RateLimitResult{Allowed: true}
+}
+
 // QueueObservationPayload is the finished-journey payload the mobile app POSTs
 // to /observations. It never contains coordinates (data minimization).
 // Mirrors QueueObservationPayload in packages/shared.

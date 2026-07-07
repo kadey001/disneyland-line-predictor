@@ -192,8 +192,8 @@ func observationsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// TODO(M2): verify payload.Attestation (Play Integrity / App Attest) and apply
-	// per-device rate limiting before insert (design doc §7.3). Not yet implemented.
+	// TODO(M2): verify payload.Attestation (Play Integrity / App Attest) before
+	// insert (design doc §7.3). Needs the store accounts; not yet implemented.
 
 	repo, err := repository.NewQueueObservationRepository()
 	if err != nil {
@@ -202,6 +202,24 @@ func observationsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer repo.Close()
+
+	// Per-device rate caps (design doc §7.3). 429 is deliberate: the app's
+	// upload queue treats it as transient and retries with backoff, so a
+	// legitimate burst (a day of queued journeys flushed on reconnect) lands
+	// across a couple of windows while floods are rejected.
+	hourCount, dayCount, err := repo.CountRecentByDevice(ctx, payload.DeviceHash)
+	if err != nil {
+		logger.Errorf("Failed to check device rate: %v", err)
+		writeErrorResponse(w, http.StatusInternalServerError, "Failed to check submission rate")
+		return
+	}
+	if limit := models.CheckObservationRate(hourCount, dayCount); !limit.Allowed {
+		logger.Infof("Rate-limited observation for ride %s (device %d/hr, %d/day)",
+			payload.RideID, hourCount, dayCount)
+		w.Header().Set("Retry-After", fmt.Sprintf("%d", int(limit.RetryAfter.Seconds())))
+		writeErrorResponse(w, http.StatusTooManyRequests, "Submission rate limit exceeded")
+		return
+	}
 
 	id, err := repo.InsertObservation(ctx, &payload)
 	if err != nil {

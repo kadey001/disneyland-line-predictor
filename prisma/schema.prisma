@@ -53,6 +53,8 @@ model QueueObservation {
   createdAt       DateTime @default(now()) @map("created_at")
 
   @@index([rideId, boardedAt])
+  // Serves the per-device rate-limit lookups on ingest (design doc §7.3).
+  @@index([deviceHash, createdAt])
   @@map("queue_observation")
 }
 
