@@ -11,6 +11,7 @@ import { WaitTimesScreen } from './src/components/WaitTimesScreen';
 import { RideDetailScreen } from './src/components/RideDetailScreen';
 import { Starfield } from './src/components/Starfield';
 import { ThemeProvider, useTheme } from './src/ThemeContext';
+import { useFavorites } from './src/useFavorites';
 
 export default function App() {
   return (
@@ -30,7 +31,7 @@ function AppContent() {
   const [screen, setScreen] = useState<Screen>('home');
   // When set, the detail screen for this ride overlays the grid tab.
   const [detailRideId, setDetailRideId] = useState<string | null>(null);
-  const [favs, setFavs] = useState<Set<string>>(() => new Set());
+  const { isFav, toggleFav } = useFavorites();
 
   const load = useCallback(async () => {
     if (!client) {
@@ -57,16 +58,6 @@ function AppContent() {
     await load();
     setRefreshing(false);
   }, [load]);
-
-  const isFav = useCallback((id: string) => favs.has(id), [favs]);
-  const toggleFav = useCallback((id: string) => {
-    setFavs((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }, []);
 
   const navigate = useCallback((s: Screen) => {
     setDetailRideId(null);
