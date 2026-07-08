@@ -119,104 +119,237 @@ the receipts for the claim).
 
 ## Part B — Push alerts for starred rides
 
-### B.1 Alert taxonomy (each per-ride, each user-toggleable)
+> Revised after an expert design/mobile-UX review pass. The organizing
+> principle is **fatigue-first**: a notification must clear a high bar to earn a
+> spot on someone's lock screen. We would rather send two useful pushes a day
+> than ten forgettable ones. Everything below flows from that.
 
-| # | Alert | Trigger (defaults) | Example push |
-|---|---|---|---|
-| 1 | **Back up** | DOWN ≥ 15 min → OPERATING | "Matterhorn is back — 20 min now (typically 35). Lines refill fast after reopens." |
-| 2 | **Big drop** | posted fell ≥ max(15 min, 30%) within 30 min, status OPERATING throughout, and lands ≤ typical P50 | "Rise of the Resistance dropped 70 → 40 in 25 min." |
-| 3 | **Running high** | posted > climatology P75 + 5 min for ≥ 45 consecutive min (min-sample gate) | "Space Mountain has been well above normal for an hour (75 vs typical 50)." |
-| 4 | **Went down** (off by default) | OPERATING → DOWN | "Indiana Jones just went down." |
-| 5 | *Future:* **Good window ahead** | prediction curve dips below typical P25 within 2 h | "Big Thunder should hit ~20 min around 8:15pm." |
-| 6 | *Future:* **Dropping soon** | Phase 3 GPS-throughput lead signal | "Space Mountain's line is moving faster than the sign says." |
+### B.1 Actionable pushes vs. status glances
 
-Honesty note on #3: until Phase 2 measured actuals exist we cannot
-distinguish "genuinely busy" from "artificially padded," so the copy says
-**"unusually high,"** not "inflated." When the bias surface ships, this same
-alert upgrades to the artificially-high claim with data behind it.
+The first cut isn't *what happened* — it's *can the user do anything about it*.
+Only **actionable** events (ones that mean "go ride this now/soon") ever become
+a push. Status ("your ride is busy / went down") lives in an in-app **Recent
+activity** feed on the ride detail, never on the lock screen.
 
-### B.2 User preference model
+**Push-worthy (actionable):**
 
-Per starred ride (with a global default set), stored server-side:
+| # | Alert | Trigger | Default | Example push |
+|---|---|---|---|---|
+| 1 | **Back up** | DOWN ≥ 15 min → OPERATING, confirmed by 2 consecutive snapshots | ✅ on | "Matterhorn is back — 20 min now (usually 35). Lines refill fast after a reopen." |
+| 2 | **Big drop** | posted fell ≥ max(15 min, 30%) within 30 min, OPERATING throughout, lands ≤ typical P50 | ✅ on | "Rise of the Resistance dropped 70 → 40." |
+| 5 | *Future:* **Good window ahead** | prediction curve dips below typical P25 within 2 h (model is strong at 2 h) | ✅ on (when it ships) | "Big Thunder should hit ~20 min around 8:15pm." |
+| 6 | *Future:* **Dropping soon** | Phase 3 GPS-throughput lead signal | ✅ on (when it ships) | "Space Mountain's line is moving faster than the sign." |
 
-- **Toggles** per alert type (defaults: 1 ✅ 2 ✅ 3 ✅ 4 ❌).
-- **Sensitivity preset**, not raw knobs: *Major only* (thresholds ×2) ·
-  *Balanced* (defaults) · *Everything* (×0.5).
-- **Quiet hours** (default 22:00–08:00 park time).
-- **Only while I'm at the park** (optional): the *client* watches a coarse
-  park-area geofence and flips a boolean on its subscription — the server
-  never sees coordinates, consistent with Part A's privacy stance and §7 data
-  minimization.
-- **Caps**: max 6 pushes/day/device; per (ride, type) cooldown 2 h;
-  simultaneous events collapse into one push ("4 of your rides just
-  reopened" — the after-weather-hold case).
+**In-app feed only (not pushes by default):**
 
-### B.3 Architecture — ride the 3-minute collector, add no new service
+| # | Signal | Why not a push |
+|---|---|---|
+| 3 | **Running unusually high** | On a busy day *every* ride sits above its band for hours — pushing it is guaranteed noise, and there's nothing to *do* about "it's busy." Show it as a badge on the card / a feed line. |
+| 4 | **Went down** | "Sorry" is not actionable. Feed only. |
+
+Notes:
+- **#3 is the single biggest fatigue risk** and must be default-OFF. If a user
+  opts in, it fires only when the ride is high **relative to today's crowd
+  index** (anomalous *for the current crowd level*), not against a static
+  climatology band — a 9/10-crowd day should not light up every starred ride.
+  Copy stays **"unusually high,"** not "inflated," until Phase 2 measured
+  actuals can back the stronger claim.
+- **#5/#6 are the highest-value pushes** (they pair with Part A: a dip you can
+  *reach*), so they lead the actionable set as soon as their signals ship.
+
+### B.2 The relevance gate — the biggest anti-fatigue lever
+
+A starred ride is a **long-term favorite**, not "I'm riding this today." So by
+default we only send actionable pushes to a device that is **at the park today**.
+This is set without background location:
+
+- A one-tap **"I'm at the park today"** affordance (or a single while-in-use
+  geolocation check against a park bounding box) sets `atParkUntil = today
+  01:30 PT` on the device. Consistent with Part A's while-in-use stance and the
+  design doc's no-coordinates-on-the-server rule.
+- Planners can opt into a specific **trip date** to receive #1/#5 that day (P2).
+- Without an active park-day (or trip date), actionable events are logged, not
+  pushed. This single gate removes the classic "Matterhorn is back!" ping to
+  someone at home on a Tuesday.
+
+### B.3 Defaults, caps, and cooldowns (the Balanced preset)
+
+Sensitivity is chosen as a **preset**, never raw thresholds (goal: easy + clear):
+**"Just the big stuff" · "Balanced" (default) · "Tell me everything."**
+
+| Setting | Balanced default | Rationale |
+|---|---|---|
+| #1 Back up / #2 Big drop | on | actionable |
+| #3 Running high | **off** | park-wide noise on busy days |
+| #4 Went down | off (feed only) | not actionable |
+| #5 Good window / #6 Dropping soon | on when shipped | model's strongest, honest |
+| **Daily cap** | **3 / active park-day** | fatigue-first (not 6) |
+| **Min gap between any two pushes** | **20 min** | a cap alone lets 3 land in 5 min |
+| Per-(ride, type) cooldown | 2 h | avoid repeats |
+| **Per-ride cross-type cooldown** | **45 min** | down→up→drop must not fire 3× in 20 min |
+| Coalesce window | hold 60–90 s, then bundle | "4 of your rides just reopened" after a weather hold |
+| Relevance gate | park-day session **on** | see B.2 |
+| Quiet hours | **00:30–08:00 PT** (park-close-anchored) | a 22:00 default would silence prime evening riding |
+
+Quiet-hours events are **dropped, not queued** — a "reopened" delivered at 8am
+is stale and misleading. Times use a real `America/Los_Angeles` tz library (DST),
+not a fixed offset.
+
+A per-alert **value score** decides what clears the bar:
+`value = actionability × magnitude × band_confidence × at_park`, where
+`band_confidence` discounts wide P25–P75 intervals (the "ranges over points"
+principle). Everything below the bar is **logged, not sent** — which is exactly
+what B1 (log-only) uses to tune the bar before delivery is ever switched on.
+
+### B.4 Permission & onboarding UX
+
+- **Never prompt cold.** Ask at first intent: when a user stars their first
+  ride, offer inline "Also alert me when it's a good time to ride?" → a
+  plain-language pre-permission sheet ("A few alerts at most, only on days
+  you're at the park — a reopen, a big drop. Nothing else.") → *then* the OS
+  prompt.
+- **Start with iOS provisional authorization** (`expo-notifications`
+  `ios.allowProvisional`): alerts arrive quietly in Notification Center with no
+  prompt at all; the user promotes them to prominent once they prove useful.
+  Ideal for a fatigue-averse product — earn the prominent grant.
+- **Starring ≠ subscribing.** Starring means "I care about this ride" and only
+  *offers* alerts; it never silently enables pushes.
+- **Android 13+** needs the `POST_NOTIFICATIONS` runtime prompt (create channels
+  first, below). On denial (either platform), degrade gracefully to the in-app
+  activity feed and make re-enable one tap via `Linking.openSettings()`; detect
+  revocation on foreground and deactivate the server subscription.
+
+### B.5 Settings & toggle UX (grounded in this app)
+
+The app is state-driven (no router): `Screen` union + a `detailRideId` overlay
+in `App.tsx`. So:
+
+- **Add an Alerts screen** (`'alerts'` in the `Screen` union) reached from a
+  **bell icon in `Header.tsx`** next to the existing theme toggle (same pill
+  styling). It holds: master toggle · sensitivity preset (segmented control) ·
+  quiet hours · per-type switches with one-line plain descriptions · a list of
+  starred rides each with a per-ride toggle.
+- **Per-ride control where the heart already is:** on `RideDetailScreen`, when
+  `saved`, reveal an "Alert me about this ride" row under the Save button that
+  expands to per-type switches (inheriting the global defaults); mirror as a
+  long-press bottom sheet on `RideCard`.
+- **Persist with the existing pattern:** a `useAlertPrefs` hook built exactly
+  like `useFavorites`/`ThemeContext` (hydrate-once, gate writes on a `hydrated`
+  ref, add `STORAGE_KEYS.alertPrefs` to `storage.ts`); on-device prefs sync to
+  the server subscription row.
+
+Suggested settings copy (respecting the "Line Magic" fictional-park framing):
+
+> **Alerts** — On days you're at the park, we'll tell you when a saved ride is
+> worth grabbing. We keep it rare — a few a day at most.
+> ☑ **A ride comes back up** · ☑ **A line drops fast** ·
+> ☐ **A ride is unusually busy** (heads-up only) · ☐ **A ride goes down**
+> **How much?** ( Just the big stuff · **Balanced** · Everything )
+> **Quiet hours** — 12:30am–8:00am, park time.
+
+### B.6 Platform best practices
+
+- **Android channels — one per alert type** (`setNotificationChannelAsync` at
+  startup) so users tune each in OS settings. Importance: Back up / Big drop /
+  composite dip = `HIGH`; anything status-y = `LOW` (silent).
+- **iOS interruption levels** mapped to actionability: `passive` for status,
+  `active` for back-up/big-drop, and **`time-sensitive` reserved solely for the
+  composite "you're minutes from a dip that holds" (A3/B5)** — overusing it
+  just makes a new kind of spam.
+- **Actionable notifications** (`setNotificationCategoryAsync`): **View**
+  (deep-links to the ride detail) and **Mute today** / **Mute this ride** — a
+  one-tap fatigue escape hatch.
+- **Group/thread** all alerts under one Line Magic stack; **don't leave a
+  lingering app badge** (a stale badge is itself fatigue — clear on open).
+- **Deep-link without a router:** payload `{ rideId, type }`; a
+  `addNotificationResponseReceivedListener` in `App.tsx` sets `detailRideId` +
+  `screen='grid'`.
+- **Expo specifics:** store the **ExpoPushToken** (not the native token);
+  batches ≤ 100/request; **pull receipts** and handle `DeviceNotRegistered` /
+  `MessageRateExceeded` → mark token inactive; refresh the token on every
+  foreground.
+
+### B.7 Architecture — ride the 3-minute collector, add no new service
 
 The collector already ingests every ride every **3 minutes** (`*/3 8-23,0-1`
-PT). The evaluator hooks in right after ingest — worst-case alert latency ≈ 4
-minutes from the sign changing, at **zero incremental infrastructure**.
+PT). The evaluator hooks in right after ingest — worst-case latency ≈ 4 min at
+**zero incremental infrastructure**.
 
-New pieces:
+**Keep the signal core pure; layer delivery outside it.** The heart is a pure
+reducer `(prevRideState, newSnapshot, clock) → (newRideState, candidateEvents[])`,
+modeled on `BuildRollups`/`reduceSensing`. A **separate delivery stage** then
+applies subscriptions, the park-day gate, quiet hours, caps, cooldowns, and
+coalescing. This makes B1 log-only trivial (run the core, log candidates, never
+wire delivery) and keeps replay-trace tests clean.
 
-1. **Tables** (Prisma + migration, following the sensing-table pattern):
-   - `push_device` — device_hash (PK, reuse the §7 device-hash pattern; no
-     accounts), expo_push_token, platform, quiet hours, caps, updated_at.
-   - `alert_subscription` — (device_hash, ride_id) → type toggles,
-     sensitivity, active flag.
-   - `ride_alert_state` — one row per ride: last status, down_since,
-     high_since, recent posted window, per-type last_fired. The evaluator is a
-     pure function of (previous state row, new snapshot) → (new state row,
-     alerts to send) — restart-safe, and unit-testable exactly like
-     `BuildRollups`/`reduceSensing`. **This state machine is the heart; build
-     it pure and test it with replay traces first.**
-2. **Evaluator** in `live-data-collector-service` post-`/collect`: detect
-   transitions, apply hysteresis, join subscriptions, respect quiet
-   hours/caps, enqueue pushes.
-3. **Delivery** via **Expo Push API** (free, batched, receipt-based token
-   invalidation) — the natural fit for the Expo app. Mobile client registers
-   the token (`expo-notifications`) and syncs the starred set + prefs.
-4. **Settings UI** on mobile: long-press/heart-sheet per ride + a global
-   defaults screen.
+Tables (Prisma + migration, sensing-table pattern):
 
-Guardrails learned elsewhere in this project:
+- `push_device` — **install-stable id (PK)** + ExpoPushToken, platform, prefs,
+  `atParkUntil`. **Do not key on the rotating sensing device-hash** (§6 rotates
+  it daily for privacy — reusing it would orphan every subscription and token
+  the next day). The rotating hash stays for sensing submissions only.
+- `alert_subscription` — (device id, ride_id) → per-type toggles, active flag.
+  **Delivery bookkeeping lives here / on the device row**, not on ride state:
+  `last_fired` per (device, ride, type) and per-device `daily_count`. Caps,
+  cooldowns, and quiet hours are **per subscriber**, not per ride — two users
+  starring Space Mountain have independent budgets.
+- `ride_alert_state` — **one row per ride, signal state only**: last status,
+  `down_since`, `high_since`, recent posted window, `confirm_count`. No
+  per-user data here.
 
-- **Stale-feed suppression:** if the last successful ingest is > 10 min old,
-  fire nothing — never alert off ghost data (the Dec–Apr collection gap is the
-  cautionary tale).
-- **Hysteresis:** "running high" clears only after 30 min back inside the
-  band; a status flap (DOWN 4 min → up) is not a reopen (the ≥15 min gate).
-- **Thin-cell gate:** no climatology-based alert on rides/cells below the
-  min-sample bar (the Pirates lesson).
+Guardrails (mostly already in the plan — kept):
 
-### B.4 Dependencies and sequencing
+- **Stale-feed suppression:** last successful ingest > 10 min old → fire nothing
+  (the Dec–Apr collection gap is the cautionary tale).
+- **Confirm transitions across 2 snapshots (~6 min)** before firing — a single
+  glitchy tick must not produce a false "reopened."
+- **Hysteresis:** "high" clears only after 30 min back in-band; a sub-15-min
+  DOWN flap is not a reopen.
+- **Thin-cell gate:** no climatology-based alert below the min-sample bar (the
+  Pirates lesson).
+
+### B.8 Success metrics (prove it helps before scaling it)
+
+Run **B1 log-only for several real park-days first** to size volume before a
+single push goes out — this directly serves the fatigue goal. Log every
+candidate (fired *and* suppressed) with its features. Targets once live (add to
+the design doc §14 metrics):
+
+- Median **≤ 2 pushes / active park-day**.
+- Actionable **open-rate ≥ 25%** (push → app opened, ideally the ride detail,
+  within 30 min).
+- **Per-type mute/disable rate < 10%** — if more than that mute a type, kill or
+  demote it. (This is the direct kill-switch signal for #3 if it ever ships on.)
+
+### B.9 Dependencies and sequencing
 
 Hard prerequisite shared with M2: **EAS dev build + Apple/Google accounts**
-(push on iOS needs APNs via EAS; already the sensing blocker — one unblock
-serves both). Also promotes two existing polish items to prerequisites:
-**favorites persistence** (currently in-memory on mobile — starred rides must
-survive restarts to mean anything) and starred-set server sync.
+(iOS push needs APNs via EAS; time-sensitive interruption level is an EAS
+entitlement — already the sensing blocker, one unblock serves both). Favorites
+persistence is now satisfied (AsyncStorage shipped); starred-set server sync
+remains.
 
 | Phase | Scope | Blocked by |
 |---|---|---|
-| **B1** | Tables + pure evaluator state machine + unit tests; log-only "alerts" behind a flag | nothing — buildable now |
-| **B2** | Expo push plumbing, device registration, receipts | EAS/accounts (same as M2) |
-| **B3** | Settings UI, sensitivity presets, quiet hours, caps | B2 |
+| **B1** | Tables + pure evaluator reducer + replay-trace tests; **log-only**, delivery stage stubbed | nothing — buildable now |
+| **B2** | Expo push plumbing, provisional auth, device registration, receipts, token lifecycle | EAS/accounts (same as M2) |
+| **B3** | Alerts screen + per-ride controls, presets, quiet hours, channels/categories, deep-link | B2 |
 | **B4** | Web Push (VAPID) for the web app | B3, optional |
-| **B5** | Alerts 5–6 (predictive/drop-soon) | prediction curve (✅) / Phase 3 sensing |
+| **B5** | Alerts 5–6 (predictive / drop-soon) + the A3 composite push | prediction curve (✅) / Phase 3 sensing |
 
-B1 is the right next slice when this feature comes up: it's pure logic against
-data we already collect, testable without any push infrastructure, and it
-starts accumulating the `ride_alert_state` history that tunes thresholds
-before a single notification is sent.
+B1 is the right next slice: pure logic over data we already collect, testable
+with replay traces (including a **busy-day whole-park-high** trace that asserts
+#3 suppression and a **stale-feed** trace that asserts silence), and it banks
+the candidate-event history that tunes every threshold before one notification
+ships.
 
-### B.5 Cost
+### B.10 Cost
 
 Effectively **$0 incremental**: the evaluator rides in the existing collector
-container; Expo Push/FCM are free; APNs needs only the Apple developer account
-($99/yr) already required to ship the app at all; three small tables add
-nothing measurable to `db-f1-micro`. Consistent with the design doc's
-cost-tracks-value rule.
+container; Expo Push / FCM are free; APNs needs only the Apple developer account
+($99/yr) already required to ship the app; the small tables add nothing
+measurable to `db-f1-micro`. Consistent with the design doc's cost-tracks-value
+rule.
 
 ---
 
