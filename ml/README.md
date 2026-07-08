@@ -19,6 +19,32 @@ Trained on `ride-data/disney_wait_times.csv` (DCA, Jul 2024–Jun 2025,
 ~120k grid slots over the 6 filtered rides). Disneyland Park has no historical
 CSV; it trains instead on our own live collection — see "Disneyland Park" below.
 
+## Two bundles, one serving path
+
+There are two trained model **bundles**, each written to its own artifacts dir:
+
+| Bundle | Trainer | Source | Artifacts | Rides |
+|---|---|---|---|---|
+| DCA | `train.py` | `ride-data/disney_wait_times.csv` | `artifacts/dca/` | 6 |
+| DL | `train_dl.py` | live `ride_data_history` (Plan 2) | `artifacts/dl/` | 11 |
+
+`predict.py` loads both, reads the last ~2h of `ride_data_history` per ride,
+and upserts a forward P25/P50/P75 curve into `ride_prediction`. The
+`wait-times-api` serves those rows as `groupedPredictions` on `/wait-times`
+(same supplementary, degrade-gracefully join as the measured-wait rollups), and
+the web ride-detail "Predicted wait ahead" panel renders the P50 line.
+
+```sh
+python train.py            # DCA  -> artifacts/dca/
+python train_dl.py         # DL   -> artifacts/dl/  (--refresh to re-pull)
+python predict.py --dry-run          # print forecasts (sources live waits from the API)
+DATABASE_URL=... python predict.py   # upsert ride_prediction for both bundles
+```
+
+Verified end-to-end locally against a Postgres with the Prisma schema applied
+(seed `ride_data_history` → `predict.py` → `wait-times-api` join → the web
+panel shows a Disneyland-ride forecast).
+
 ## Disneyland Park (Plan 2 — our own live collection)
 
 Disneyland's 11 filtered rides have no public dataset with both current wait

@@ -1,21 +1,25 @@
 """Phase 0 batch prediction job: read recent posted waits from
-ride_data_history, run the trained quantile GBMs, and upsert rows into
-ride_prediction for wait-times-api to serve (design doc section 12, Phase 0).
+ride_data_history, run the trained quantile GBMs, and upsert forward forecasts
+into ride_prediction for wait-times-api to serve (design doc section 12).
+
+Two model bundles are served:
+  - DCA: trained on the historical CSV (artifacts/dca), 6 rides.
+  - DL : trained on our own live collection (artifacts/dl), 11 rides — Plan 2.
 
 Run on a schedule (e.g. every 15 min alongside /collect):
-    DATABASE_URL=... .venv/Scripts/python predict.py
+    DATABASE_URL=... .venv/Scripts/python predict.py [--dry-run]
 
-Only DCA rides are predicted for now — the model is trained on the DCA CSV.
-Disneyland Park joins once its live ride_data_history is deep enough to train.
-inflated_flag / drop_soon_score are Phase 2/3 outputs and are written as
-false / 0.0 placeholders.
+--dry-run prints what would be written and needs no database.
+inflated_flag / drop_soon_score are Phase 2/3 outputs, written as false / 0.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -23,37 +27,45 @@ from zoneinfo import ZoneInfo
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
-import pg8000.native
 
-from features import (
-    GRID_MINUTES,
-    HORIZONS_MIN,
-    INTRADAY_FEATURES,
-    OPEN_HOUR,
-    CLOSE_HOUR,
-    calendar_features,
-    is_holiday,
-    is_school_break,
-)
+from features import CLOSE_HOUR, HORIZONS_MIN, INTRADAY_FEATURES, OPEN_HOUR, GRID_MINUTES, calendar_features, is_holiday, is_school_break
+from live_data import DL_RIDES
 from rides import CSV_NAME_TO_RIDE_ID, DCA_PARK_ID
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
+UTC = ZoneInfo("UTC")
+DL_PARK_ID = "7340550b-c14d-4def-80bb-acdb51d49a66"
 ARTIFACTS = Path(__file__).parent / "artifacts"
 
 
-def load_artifacts():
-    meta = json.loads((ARTIFACTS / "metadata.json").read_text())
-    models = {q: lgb.Booster(model_file=str(ARTIFACTS / f"intraday_{q}.txt"))
-              for q in ("p25", "p50", "p75")}
-    crowd = lgb.Booster(model_file=str(ARTIFACTS / "crowd_index.txt"))
-    dist = np.load(ARTIFACTS / "crowd_index_train_dist.npy")
+@dataclass
+class Bundle:
+    name: str
+    art_dir: str
+    park_id: str
+    ride_ids: list[str]
+
+
+BUNDLES = [
+    Bundle("DCA", "dca", DCA_PARK_ID, list(CSV_NAME_TO_RIDE_ID.values())),
+    Bundle("DL", "dl", DL_PARK_ID, list(DL_RIDES.values())),
+]
+
+
+def load_bundle(art_dir: str):
+    d = ARTIFACTS / art_dir
+    meta = json.loads((d / "metadata.json").read_text())
+    models = {q: lgb.Booster(model_file=str(d / f"intraday_{q}.txt")) for q in ("p25", "p50", "p75")}
+    crowd = lgb.Booster(model_file=str(d / "crowd_index.txt"))
+    dist = np.load(d / "crowd_index_train_dist.npy")
     return meta, models, crowd, dist
 
 
-def connect() -> pg8000.native.Connection:
+def connect():
     url = os.environ.get("DATABASE_URL")
     if not url:
-        sys.exit("DATABASE_URL is required")
+        sys.exit("DATABASE_URL is required (or pass --dry-run)")
+    import pg8000.native
     from urllib.parse import urlparse, unquote
     p = urlparse(url)
     return pg8000.native.Connection(
@@ -62,8 +74,7 @@ def connect() -> pg8000.native.Connection:
     )
 
 
-def recent_waits(db: pg8000.native.Connection, ride_ids: list[str]) -> pd.DataFrame:
-    """Latest ~2h of posted standby per ride, to derive posted_now + trend."""
+def recent_waits(db, ride_ids: list[str]) -> pd.DataFrame:
     rows = db.run(
         """
         SELECT ride_id, last_updated, standby_wait_time
@@ -79,97 +90,129 @@ def recent_waits(db: pg8000.native.Connection, ride_ids: list[str]) -> pd.DataFr
     return pd.DataFrame(rows, columns=["ride_id", "last_updated", "standby_wait_time"])
 
 
+def build_predictions(bundle: Bundle, waits: pd.DataFrame, now_local: datetime) -> list[dict]:
+    """One forward curve per ride (P50/P25/P75 at each horizon), from the trained
+    bundle. Returns rows ready to upsert into ride_prediction."""
+    meta, models, crowd_model, crowd_dist = load_bundle(bundle.art_dir)
+
+    today = pd.Series([now_local.date()])
+    cp = crowd_model.predict(calendar_features(today))
+    crowd_index = float(np.round(np.searchsorted(crowd_dist, cp[0]) / max(len(crowd_dist), 1) * 10, 1))
+
+    grid_now = now_local.replace(second=0, microsecond=0)
+    grid_now -= timedelta(minutes=grid_now.minute % GRID_MINUTES)
+
+    feats, keys = [], []
+    for ride_id, g in waits.groupby("ride_id"):
+        g = g.sort_values("last_updated")
+        posted_now = float(g["standby_wait_time"].iloc[-1])
+        hour_ago = g[g["last_updated"] <= g["last_updated"].iloc[-1] - timedelta(minutes=55)]
+        trend = posted_now - float(hour_ago["standby_wait_time"].iloc[-1]) if not hour_ago.empty else 0.0
+        for h in HORIZONS_MIN:
+            tt = grid_now + timedelta(minutes=h)
+            if not (OPEN_HOUR <= tt.hour < CLOSE_HOUR):
+                continue
+            mso = (tt.hour - OPEN_HOUR) * 60 + tt.minute
+            frac = mso / ((CLOSE_HOUR - OPEN_HOUR) * 60)
+            d = pd.Series([tt.date()])
+            feats.append({
+                "ride_id": ride_id, "horizon_min": h, "posted_now": posted_now, "trend_60m": trend,
+                "minutes_since_open": mso, "tod_sin": np.sin(2 * np.pi * frac), "tod_cos": np.cos(2 * np.pi * frac),
+                "day_of_week": tt.weekday(), "is_holiday": int(is_holiday(d).iloc[0]),
+                "is_school_break": int(is_school_break(d).iloc[0]), "crowd_index": crowd_index,
+            })
+            keys.append((ride_id, tt.astimezone(UTC), h))
+
+    if not feats:
+        return []
+    fdf = pd.DataFrame(feats)
+    fdf["ride_id"] = pd.Categorical(fdf["ride_id"], categories=meta["ride_ids"])
+    fdf = fdf[INTRADAY_FEATURES]
+    p25 = np.maximum(models["p25"].predict(fdf), 0)
+    p50 = np.maximum(models["p50"].predict(fdf), 0)
+    p75 = np.maximum(models["p75"].predict(fdf), 0)
+    lo, hi = np.minimum(p25, p50), np.maximum(p75, p50)
+
+    out = []
+    for i, (ride_id, target_utc, h) in enumerate(keys):
+        out.append({"ride_id": ride_id, "target_time": target_utc, "horizon_min": h,
+                    "predicted_wait": int(round(p50[i])), "lower_wait": int(round(lo[i])),
+                    "upper_wait": int(round(hi[i])), "model_version": meta["model_version"],
+                    "crowd_index": crowd_index})
+    return out
+
+
+def upsert(db, rows: list[dict]) -> int:
+    for r in rows:
+        db.run(
+            """
+            INSERT INTO ride_prediction
+              (ride_id, target_time, horizon_min, predicted_wait, lower_wait,
+               upper_wait, inflated_flag, drop_soon_score, model_version, computed_at)
+            VALUES (:rid, :tt, :h, :p50, :lo, :hi, FALSE, 0.0, :ver, NOW())
+            ON CONFLICT (ride_id, target_time, horizon_min) DO UPDATE SET
+              predicted_wait = EXCLUDED.predicted_wait, lower_wait = EXCLUDED.lower_wait,
+              upper_wait = EXCLUDED.upper_wait, model_version = EXCLUDED.model_version,
+              computed_at = NOW()
+            """,
+            rid=r["ride_id"], tt=r["target_time"], h=r["horizon_min"],
+            p50=r["predicted_wait"], lo=r["lower_wait"], hi=r["upper_wait"], ver=r["model_version"],
+        )
+    return len(rows)
+
+
 def main() -> None:
-    meta, models, crowd_model, crowd_dist = load_artifacts()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry-run", action="store_true", help="print predictions instead of writing to the DB")
+    args = ap.parse_args()
+
     now_local = datetime.now(PACIFIC)
     if not (OPEN_HOUR <= now_local.hour < CLOSE_HOUR):
         print(f"Outside park-hours window ({now_local:%H:%M} local); nothing to predict.")
         return
 
-    ride_ids = list(CSV_NAME_TO_RIDE_ID.values())
-    db = connect()
+    db = None if args.dry_run else connect()
     try:
-        waits = recent_waits(db, ride_ids)
-        if waits.empty:
-            print("No recent OPERATING posted waits for DCA rides; skipping run.")
-            return
+        total = 0
+        for b in BUNDLES:
+            if args.dry_run:
+                # In dry-run we can't read the DB; source live posted waits from
+                # the public API instead so the path is still exercisable.
+                from live_data import API
+                import urllib.request
+                waits_rows = []
+                for rid in b.ride_ids:
+                    with urllib.request.urlopen(f"{API}/wait-times?ride_id={rid}&window_hours=2", timeout=30) as resp:
+                        data = json.load(resp)
+                    for e in data.get("groupedRidesHistory", {}).get(rid, []):
+                        if e.get("status") == "OPERATING" and e.get("waitTime") is not None:
+                            waits_rows.append({"ride_id": rid, "last_updated": pd.Timestamp(e["snapshotTime"]),
+                                               "standby_wait_time": e["waitTime"]})
+                waits = pd.DataFrame(waits_rows)
+            else:
+                waits = recent_waits(db, b.ride_ids)
 
-        # Crowd index for today, from calendar features only.
-        today = pd.Series([now_local.date()])
-        pred = crowd_model.predict(calendar_features(today))
-        crowd_index = float(np.round(
-            np.searchsorted(crowd_dist, pred[0]) / max(len(crowd_dist), 1) * 10, 1))
-
-        grid_now = now_local.replace(second=0, microsecond=0)
-        grid_now -= timedelta(minutes=grid_now.minute % GRID_MINUTES)
-
-        feature_rows, key_rows = [], []
-        for ride_id, g in waits.groupby("ride_id"):
-            g = g.sort_values("last_updated")
-            posted_now = float(g["standby_wait_time"].iloc[-1])
-            hour_ago = g[g["last_updated"] <= g["last_updated"].iloc[-1] - timedelta(minutes=55)]
-            trend = posted_now - float(hour_ago["standby_wait_time"].iloc[-1]) if not hour_ago.empty else 0.0
-            for h in HORIZONS_MIN:
-                tt = grid_now + timedelta(minutes=h)
-                if not (OPEN_HOUR <= tt.hour < CLOSE_HOUR):
-                    continue
-                minutes_since_open = (tt.hour - OPEN_HOUR) * 60 + tt.minute
-                tod_frac = minutes_since_open / ((CLOSE_HOUR - OPEN_HOUR) * 60)
-                d = pd.Series([tt.date()])
-                feature_rows.append({
-                    "ride_id": ride_id,
-                    "horizon_min": h,
-                    "posted_now": posted_now,
-                    "trend_60m": trend,
-                    "minutes_since_open": minutes_since_open,
-                    "tod_sin": np.sin(2 * np.pi * tod_frac),
-                    "tod_cos": np.cos(2 * np.pi * tod_frac),
-                    "day_of_week": tt.weekday(),
-                    "is_holiday": int(is_holiday(d).iloc[0]),
-                    "is_school_break": int(is_school_break(d).iloc[0]),
-                    "crowd_index": crowd_index,
-                })
-                key_rows.append((ride_id, tt.astimezone(ZoneInfo("UTC")), h))
-
-        if not feature_rows:
-            print("All target times fall outside park hours; nothing to write.")
-            return
-
-        feats = pd.DataFrame(feature_rows)
-        # Categories must match training; unseen rides would silently mispredict.
-        feats["ride_id"] = pd.Categorical(feats["ride_id"], categories=meta["ride_ids"])
-        feats = feats[INTRADAY_FEATURES]
-        p25 = np.maximum(models["p25"].predict(feats), 0)
-        p50 = np.maximum(models["p50"].predict(feats), 0)
-        p75 = np.maximum(models["p75"].predict(feats), 0)
-        # Quantile models are trained independently; enforce ordering.
-        lo = np.minimum(p25, p50)
-        hi = np.maximum(p75, p50)
-
-        written = 0
-        for i, (ride_id, target_utc, h) in enumerate(key_rows):
-            db.run(
-                """
-                INSERT INTO ride_prediction
-                  (ride_id, target_time, horizon_min, predicted_wait, lower_wait,
-                   upper_wait, inflated_flag, drop_soon_score, model_version, computed_at)
-                VALUES (:rid, :tt, :h, :p50, :lo, :hi, FALSE, 0.0, :ver, NOW())
-                ON CONFLICT (ride_id, target_time, horizon_min) DO UPDATE SET
-                  predicted_wait = EXCLUDED.predicted_wait,
-                  lower_wait = EXCLUDED.lower_wait,
-                  upper_wait = EXCLUDED.upper_wait,
-                  model_version = EXCLUDED.model_version,
-                  computed_at = NOW()
-                """,
-                rid=ride_id, tt=target_utc, h=h,
-                p50=int(round(p50[i])), lo=int(round(lo[i])), hi=int(round(hi[i])),
-                ver=meta["model_version"],
-            )
-            written += 1
-        print(f"Wrote {written} predictions (crowd index {crowd_index}/10, "
-              f"model {meta['model_version']}).")
+            if waits.empty:
+                print(f"[{b.name}] no recent OPERATING posted waits; skipping.")
+                continue
+            rows = build_predictions(b, waits, now_local)
+            if args.dry_run:
+                ci = rows[0]["crowd_index"] if rows else "?"
+                print(f"[{b.name}] crowd index {ci}/10, {len(rows)} predictions for "
+                      f"{waits['ride_id'].nunique()} rides ({rows[0]['model_version'] if rows else '-'}):")
+                for r in rows[:8]:
+                    tt = r["target_time"].astimezone(PACIFIC)
+                    print(f"    {r['ride_id'][:8]} +{r['horizon_min']:>3}m @ {tt:%H:%M} PT: "
+                          f"{r['lower_wait']}/{r['predicted_wait']}/{r['upper_wait']}m")
+                if len(rows) > 8:
+                    print(f"    ... {len(rows)-8} more")
+            else:
+                total += upsert(db, rows)
+        if not args.dry_run:
+            print(f"Wrote {total} predictions across {len(BUNDLES)} bundles.")
     finally:
-        db.close()
+        if db is not None:
+            db.close()
 
 
 if __name__ == "__main__":

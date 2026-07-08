@@ -78,7 +78,22 @@ export default function RideDetailClient({ rideId, initialData }: RideDetailClie
     const stats = useMemo(() => rideStats(filteredRidesHistory), [filteredRidesHistory]);
 
     const live = resolved?.liveWaitTime?.find((l) => l.rideId === rideId);
-    const forecast = live?.forecast;
+    // Prefer our model's forward forecast (ride_prediction, served as
+    // groupedPredictions). Map each point to the forecast-chart shape; the P25/P75
+    // band becomes a rough confidence % (tighter band = higher confidence). Fall
+    // back to any legacy per-live `forecast` if predictions aren't present yet.
+    const forecast = useMemo(() => {
+        const preds = resolved?.groupedPredictions?.[rideId];
+        if (preds && preds.length) {
+            return preds.map((p) => {
+                const spread = p.upperWait - p.lowerWait;
+                const denom = 2 * p.predictedWait + 1;
+                const percentage = Math.max(0, Math.min(99, Math.round((1 - spread / denom) * 100)));
+                return { time: p.targetTime, waitTime: p.predictedWait, percentage };
+            });
+        }
+        return live?.forecast;
+    }, [resolved?.groupedPredictions, rideId, live?.forecast]);
 
     if (!ride) {
         if (isLoading || !resolved) return <DisneyLoader />;

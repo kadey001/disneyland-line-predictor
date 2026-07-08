@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 
 from features import CLOSE_HOUR, HORIZONS_MIN, INTRADAY_FEATURES, OPEN_HOUR, calendar_features, is_holiday, is_school_break
-from predict import load_artifacts
+from predict import load_bundle
 from rides import CSV_NAME_TO_RIDE_ID, RIDE_ID_TO_NAME
 
 API = "https://wait-times-api-602235714983.us-west2.run.app"
@@ -78,7 +78,7 @@ def main() -> None:
         sys.exit("Usage: predict_live.py <ride name or uuid>")
     ride_id = resolve_ride(" ".join(sys.argv[1:]))
     name = RIDE_ID_TO_NAME[ride_id]
-    meta, models, crowd_model, crowd_dist = load_artifacts()
+    meta, models, crowd_model, crowd_dist = load_bundle("dca")
 
     posted_now, history = fetch(ride_id)
     now_utc = datetime.now(ZoneInfo("UTC"))

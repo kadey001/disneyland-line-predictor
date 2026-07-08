@@ -55,6 +55,18 @@ type MeasuredWaitEntry struct {
 	MeanConfidence float64   `json:"meanConfidence"`
 }
 
+// PredictionEntry is one precomputed model forecast point for a ride — the
+// predicted posted wait at a future target time, with a P25/P75 band. Sourced
+// from ride_prediction and parallel to the measured/history series. Minutes.
+type PredictionEntry struct {
+	TargetTime    time.Time `json:"targetTime"`
+	HorizonMin    int       `json:"horizonMin"`
+	PredictedWait int       `json:"predictedWait"`
+	LowerWait     int       `json:"lowerWait"`
+	UpperWait     int       `json:"upperWait"`
+	ModelVersion  string    `json:"modelVersion"`
+}
+
 // RideHistoryEntry represents a historical wait time entry for a ride.
 // WaitTime is a pointer so a closed/no-standby snapshot serializes to JSON null,
 // letting clients distinguish a closure from a genuine 0-minute walk-on.
@@ -85,4 +97,7 @@ type WaitTimesResponse struct {
 	AttractionAtlas      []ParkAtlasEntry               `json:"attractionAtlas"`
 	GroupedRidesHistory  map[string][]RideHistoryEntry  `json:"groupedRidesHistory"`
 	GroupedMeasuredWaits map[string][]MeasuredWaitEntry `json:"groupedMeasuredWaits"`
+	// Forward model forecast per ride (ride_prediction), keyed by rideId and
+	// ordered by targetTime. Empty until the batch predict job has run for a ride.
+	GroupedPredictions map[string][]PredictionEntry `json:"groupedPredictions"`
 }

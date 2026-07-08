@@ -209,6 +209,43 @@ func TestBuildMeasuredWaitsEmpty(t *testing.T) {
 	}
 }
 
+func TestBuildPredictions(t *testing.T) {
+	base := time.Date(2026, 7, 1, 18, 0, 0, 0, time.UTC)
+	tracked := map[string]bool{"ride-a": true, "ride-b": true}
+
+	preds := []models.RidePredictionRecord{
+		// ride-a: two horizons, deliberately out of order to prove the sort.
+		{RideID: "ride-a", TargetTime: base.Add(60 * time.Minute), HorizonMin: 60, PredictedWait: 40, LowerWait: 33, UpperWait: 49, ModelVersion: "v0"},
+		{RideID: "ride-a", TargetTime: base.Add(30 * time.Minute), HorizonMin: 30, PredictedWait: 35, LowerWait: 30, UpperWait: 42, ModelVersion: "v0"},
+		// ride-b: single point.
+		{RideID: "ride-b", TargetTime: base.Add(120 * time.Minute), HorizonMin: 120, PredictedWait: 55, LowerWait: 45, UpperWait: 66, ModelVersion: "v0"},
+		// untracked ride must be dropped.
+		{RideID: "ride-x", TargetTime: base, HorizonMin: 30, PredictedWait: 10, LowerWait: 8, UpperWait: 12, ModelVersion: "v0"},
+	}
+
+	grouped := buildPredictions(preds, tracked)
+
+	if len(grouped) != 2 {
+		t.Fatalf("grouped rides = %d, want 2 (untracked dropped)", len(grouped))
+	}
+	if _, ok := grouped["ride-x"]; ok {
+		t.Errorf("untracked ride-x should not be present")
+	}
+	// ride-a earliest target (18:30) must sort first — a forward curve is ascending.
+	if got := grouped["ride-a"][0].TargetTime; !got.Equal(base.Add(30 * time.Minute)) {
+		t.Errorf("ride-a[0] target = %v, want earliest 18:30", got)
+	}
+	if grouped["ride-a"][1].PredictedWait != 40 {
+		t.Errorf("ride-a[1] predicted = %d, want 40", grouped["ride-a"][1].PredictedWait)
+	}
+}
+
+func TestBuildPredictionsEmpty(t *testing.T) {
+	if grouped := buildPredictions(nil, map[string]bool{"ride-a": true}); len(grouped) != 0 {
+		t.Errorf("empty predictions should yield empty map, got %d", len(grouped))
+	}
+}
+
 // TestLiveWaitTimeMeasuredJSON locks the null-vs-value contract for measuredWait:
 // no crowd data serializes as JSON null; a value serializes as the number.
 func TestLiveWaitTimeMeasuredJSON(t *testing.T) {
