@@ -112,10 +112,14 @@ describe("measuredMeta", () => {
         });
     });
 
-    // Pins current behavior: a posted 0 (walk-on) zeroes absPct, so any measured
-    // value reads as "matches posted". Questionable, but shared with mobile.
-    it("posted 0 currently reads as matches posted regardless of measured", () => {
-        expect(measuredMeta(0, 20)?.label).toBe("matches posted");
+    it("a real line behind a posted walk-on reads as longer, not matching", () => {
+        expect(measuredMeta(0, 20)).toEqual({
+            value: 20,
+            label: "~20m longer",
+            color: "var(--busy)",
+        });
+        // A genuinely short measured wait still matches via the 5-minute check.
+        expect(measuredMeta(0, 4)?.label).toBe("matches posted");
     });
 });
 

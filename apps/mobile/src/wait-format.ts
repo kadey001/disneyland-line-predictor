@@ -63,7 +63,9 @@ export function measuredMeta(
     return { value: measured, label: 'crowd measured', color: theme.ink2 };
   }
   const diff = measured - posted;
-  const absPct = posted > 0 ? Math.abs(diff) / posted : 0;
+  // A posted 0 has no meaningful percentage — Infinity keeps the %-branch
+  // from auto-passing, so a real line behind a walk-on sign reads "longer".
+  const absPct = posted > 0 ? Math.abs(diff) / posted : Infinity;
   // Within 5 minutes or 15% reads as "matches the sign".
   if (Math.abs(diff) <= 5 || absPct < 0.15) {
     return { value: measured, label: 'matches posted', color: theme.open };
