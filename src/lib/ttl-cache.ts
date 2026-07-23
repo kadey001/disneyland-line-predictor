@@ -8,7 +8,8 @@ interface CacheEntry<T> {
 export class TTLCache<T> {
     private cache = new Map<string, CacheEntry<T>>();
     private readonly ttl: number;
-    private cleanupInterval: NodeJS.Timeout | null = null;
+    // ReturnType keeps this portable across DOM (number) and Node (Timeout) libs.
+    private cleanupInterval: ReturnType<typeof setInterval> | null = null;
     private cleanupHandlersAttached = false;
     private exitListener?: () => void;
     private sigintListener?: () => void;

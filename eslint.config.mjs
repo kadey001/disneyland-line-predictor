@@ -19,6 +19,10 @@ const eslintConfig = [
       "build/**",
       "next-env.d.ts",
       "scripts/validate-env.js",
+      // Metro config is CommonJS by requirement (Expo loads it with require()).
+      "apps/mobile/metro.config.js",
+      // Python virtualenv ships JS assets (e.g. sklearn's repr HTML) — not ours.
+      "ml/.venv/**",
     ],
   },
 ];
