@@ -19,6 +19,7 @@ import { ForecastLineChart, TrendAreaChart, WaitTimeBarChart } from './charts';
 import { TimeFilterSelector, type TimeFilter } from './TimeFilterSelector';
 import { AlertCircleIcon, ChevronLeftIcon, HeartIcon } from './icons';
 import { Footer } from './Footer';
+import { loadJSON, saveJSON, STORAGE_KEYS } from '../storage';
 
 // Ride detail screen, mirroring the web's RideDetailClient
 // (src/components/ride-detail-client.tsx): back link, park pill + serif title +
@@ -71,6 +72,17 @@ export function RideDetailScreen({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [range, setRange] = useState<TimeFilter>('last-4-hours');
+
+  useEffect(() => {
+    loadJSON<TimeFilter>(STORAGE_KEYS.timeRange, 'last-4-hours').then((stored) => {
+      setRange(stored);
+    });
+  }, []);
+
+  const handleRangeChange = (newRange: TimeFilter) => {
+    setRange(newRange);
+    saveJSON(STORAGE_KEYS.timeRange, newRange);
+  };
 
   const load = useCallback(async () => {
     if (!client) {
@@ -205,7 +217,7 @@ export function RideDetailScreen({
               </View>
             </View>
             <View style={styles.statCard}>
-              <Text style={styles.statLabel}>TODAY'S AVERAGE</Text>
+              <Text style={styles.statLabel}>{"TODAY'S AVERAGE"}</Text>
               <View style={styles.statValueRow}>
                 <Text style={[styles.statValue, { color: theme.ink }]}>{stats.avg}</Text>
                 <Text style={styles.statUnit}>min</Text>
@@ -231,7 +243,7 @@ export function RideDetailScreen({
 
           <View style={styles.rangeRow}>
             <Text style={styles.rangeLabel}>Range</Text>
-            <TimeFilterSelector value={range} onValueChange={setRange} />
+            <TimeFilterSelector value={range} onValueChange={handleRangeChange} />
           </View>
 
           <View style={styles.panel}>
@@ -258,7 +270,7 @@ export function RideDetailScreen({
             <View style={styles.panel}>
               <Text style={styles.panelTitle}>Predicted wait ahead</Text>
               <Text style={styles.panelSub}>
-                Our model's best guess at how this line will move later today.
+                {"Our model's best guess at how this line will move later today."}
               </Text>
               <ForecastLineChart forecast={forecast} />
             </View>

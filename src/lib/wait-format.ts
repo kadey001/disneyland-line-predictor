@@ -75,11 +75,55 @@ export function measuredMeta(
     return { value: measured, label: `~${diff}m longer`, color: "var(--busy)" };
 }
 
-/** Non-null wait values from history, oldest→newest. */
+/**
+ * Wait values from history the ride was actually open for, oldest→newest.
+ * Excludes null waits and samples where the ride was down/closed (which the feed
+ * records as a `0` wait). A genuine `0` while OPERATING — a walk-on — is kept.
+ * Legacy history rows with no status are trusted as before.
+ */
 function numericValues(history: RideHistoryEntry[]): { val: number; time: string }[] {
     return (history ?? [])
         .filter((h) => h.waitTime !== null && h.waitTime !== undefined)
+        .filter((h) => h.status === undefined || isOperating(h.status))
         .map((h) => ({ val: h.waitTime as number, time: h.snapshotTime }));
+}
+
+/** ±width of the window used to score the "best window", in ms. */
+const BEST_WINDOW_HALF_MS = 15 * 60 * 1000;
+
+/**
+ * The quietest sustained stretch, not the single lowest reading. Each sample is
+ * scored by the mean wait across the ~30-min window centred on it, so a lone
+ * glitchy value (e.g. a stray `0` as a ride drops in/out of the feed) can't win
+ * on its own — a low reading only becomes the "best window" when its neighbours
+ * agree. Windows backed by only one sample are used solely as a last resort when
+ * the data is too sparse to corroborate anything.
+ */
+function bestWindow(
+    pts: { val: number; time: string }[],
+): { val: number; time: string } | null {
+    if (pts.length === 0) return null;
+    const times = pts.map((p) => new Date(p.time).getTime());
+    let best: { score: number; time: string } | null = null;
+    let bestSparse: { score: number; time: string } | null = null;
+    for (let i = 0; i < pts.length; i++) {
+        let sum = 0;
+        let n = 0;
+        for (let j = 0; j < pts.length; j++) {
+            if (Math.abs(times[j] - times[i]) <= BEST_WINDOW_HALF_MS) {
+                sum += pts[j].val;
+                n++;
+            }
+        }
+        const score = sum / n;
+        const cand = { score, time: pts[i].time };
+        if (n >= 2 && (best === null || score < best.score)) best = cand;
+        if (bestSparse === null || pts[i].val < bestSparse.score) {
+            bestSparse = { score: pts[i].val, time: pts[i].time };
+        }
+    }
+    const chosen = best ?? bestSparse!;
+    return { val: Math.round(chosen.score), time: chosen.time };
 }
 
 export interface RideStats {
@@ -102,11 +146,10 @@ export function rideStats(history: RideHistoryEntry[]): RideStats {
     const current = vals[vals.length - 1];
     const avg = Math.round(vals.reduce((s, v) => s + v, 0) / vals.length);
     let peak = pts[0];
-    let best = pts[0];
     for (const p of pts) {
         if (p.val > peak.val) peak = p;
-        if (p.val < best.val) best = p;
     }
+    const best = bestWindow(pts)!;
     return {
         hasData: pts.length > 1,
         current,
@@ -136,13 +179,25 @@ export function trendInfo(history: RideHistoryEntry[]): TrendInfo | null {
     if (pts.length < 2) return null;
     const last = pts[pts.length - 1];
     const lastT = new Date(last.time).getTime();
+    
     // Find the entry closest to 30 minutes before the latest snapshot.
     const target = lastT - 30 * 60 * 1000;
     let back = pts[0];
+    let minDiff = Math.abs(new Date(back.time).getTime() - target);
     for (const p of pts) {
-        if (new Date(p.time).getTime() <= target) back = p;
-        else break;
+        const diff = Math.abs(new Date(p.time).getTime() - target);
+        if (diff < minDiff) {
+            minDiff = diff;
+            back = p;
+        }
     }
+    
+    // Ensure the closest point is within the [15, 45] minutes window
+    const backT = new Date(back.time).getTime();
+    if (Math.abs(backT - target) > 15 * 60 * 1000) {
+        return { dir: "flat", pct: 0, label: "Holding steady", color: "var(--ink-3)", rot: 90 };
+    }
+    
     if (back.val <= 0) return { dir: "flat", pct: 0, label: "Holding steady", color: "var(--ink-3)", rot: 90 };
     const pct = Math.round(((last.val - back.val) / back.val) * 100);
     if (pct >= 6) return { dir: "up", pct, label: `${pct}% busier`, color: "var(--busy)", rot: 0 };
@@ -152,16 +207,27 @@ export function trendInfo(history: RideHistoryEntry[]): TrendInfo | null {
 
 /**
  * Builds a normalised sparkline path in a 120×34 viewBox from the most recent
- * history points (nulls treated as 0). Returns "" when there isn't enough data.
+ * history points of operating status. Returns "" when there isn't enough data.
  */
 export function sparkPath(history: RideHistoryEntry[], count = 12): string {
-    const recent = (history ?? []).slice(-count);
+    const ptsAll = numericValues(history);
+    if (ptsAll.length < 2) return "";
+    const last = ptsAll[ptsAll.length - 1];
+    const cutoff = new Date(last.time).getTime() - 30 * 60 * 1000;
+    const recent = ptsAll.filter((p) => new Date(p.time).getTime() >= cutoff);
     if (recent.length < 2) return "";
-    const pts = recent.map((h) => (h.waitTime == null ? 0 : h.waitTime));
+    const pts = recent.map((p) => p.val);
     const W = 120, H = 34, p = 3, n = pts.length;
     const max = Math.max(10, ...pts);
+    const min = Math.min(...pts);
+    let yMin = 0;
+    if (max > min) {
+        const minVal = min > 0 ? min - Math.max(5, (max - min) * 0.1) : 0;
+        yMin = Math.max(0, minVal);
+    }
+    const range = max - yMin || 1;
     const x = (i: number) => p + (i / (n - 1)) * (W - 2 * p);
-    const y = (v: number) => H - p - (v / max) * (H - 2 * p);
+    const y = (v: number) => H - p - ((v - yMin) / range) * (H - 2 * p);
     let d = `M${x(0).toFixed(1)} ${y(pts[0]).toFixed(1)}`;
     for (let i = 1; i < n; i++) d += ` L${x(i).toFixed(1)} ${y(pts[i]).toFixed(1)}`;
     return d;

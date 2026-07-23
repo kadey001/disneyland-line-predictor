@@ -114,6 +114,8 @@ export function WaitTimeBarChart({ history }: { history: RideHistoryEntry[] }) {
   const { theme } = useTheme();
   const { width, height, onLayout } = useChartLayout(2.3, 220);
 
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+
   const data = history ?? [];
   const values = data
     .filter((h) => h.waitTime !== null && h.waitTime !== undefined)
@@ -154,6 +156,65 @@ export function WaitTimeBarChart({ history }: { history: RideHistoryEntry[] }) {
                 height={barH}
                 rx={Math.min(3, barW / 2)}
                 fill={waitColor(h.waitTime, theme)}
+              />
+            );
+          })}
+
+          {/* Interactive selection line & tooltip */}
+          {selectedIndex !== null && data[selectedIndex] && data[selectedIndex].waitTime !== null && data[selectedIndex].waitTime !== undefined && (() => {
+            const h = data[selectedIndex];
+            const barX = GUTTER_LEFT + slot * selectedIndex + slot / 2;
+            const barY = y(h.waitTime!);
+            const timeStr = formatDateToChartAxis(new Date(h.snapshotTime));
+            const tooltipLeft = barX > width / 2;
+
+            return (
+              <>
+                <Line
+                  x1={barX}
+                  y1={PAD_TOP}
+                  x2={barX}
+                  y2={y(0)}
+                  stroke={theme.gold}
+                  strokeWidth={1.5}
+                  strokeDasharray="4 4"
+                />
+                <Circle
+                  cx={barX}
+                  cy={barY}
+                  r={4.5}
+                  fill={theme.gold}
+                />
+                <SvgText
+                  x={tooltipLeft ? barX - 8 : barX + 8}
+                  y={Math.max(PAD_TOP + 12, barY - 12)}
+                  fontSize={12}
+                  fontWeight="bold"
+                  fill={theme.gold}
+                  textAnchor={tooltipLeft ? 'end' : 'start'}
+                >
+                  {`${h.waitTime}m (${timeStr})`}
+                </SvgText>
+              </>
+            );
+          })()}
+
+          {/* Invisible interactive vertical hit-boxes */}
+          {data.map((h, i) => {
+            const slotX = GUTTER_LEFT + slot * i;
+            return (
+              <Rect
+                key={`hit-${i}`}
+                x={slotX}
+                y={PAD_TOP}
+                width={slot}
+                height={plotH}
+                fill="transparent"
+                onPress={() => {
+                  if (h.waitTime !== null && h.waitTime !== undefined) {
+                    setSelectedIndex(selectedIndex === i ? null : i);
+                  }
+                }}
               />
             );
           })}

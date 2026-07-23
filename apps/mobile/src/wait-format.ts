@@ -77,6 +77,13 @@ export function measuredMeta(
 
 // --- History-derived helpers (ported from the web), used on the ride cards ---
 
+function numericValues(history: RideHistoryEntry[]): { val: number; time: string }[] {
+  return (history ?? [])
+    .filter((h) => h.waitTime !== null && h.waitTime !== undefined)
+    .filter((h) => h.status === undefined || isOperating(h.status))
+    .map((h) => ({ val: h.waitTime as number, time: h.snapshotTime }));
+}
+
 export interface RideStats {
   hasData: boolean;
   current: number;
@@ -89,10 +96,43 @@ export interface RideStats {
 
 // Stat-card figures (current / today's average / peak / best window) from
 // history. Ported from the web app's rideStats.
+// ±width of the window used to score the "best window", in ms.
+const BEST_WINDOW_HALF_MS = 15 * 60 * 1000;
+
+// The quietest sustained stretch, not the single lowest reading. Each sample is
+// scored by the mean wait across the ~30-min window centred on it, so a lone
+// glitchy value (e.g. a stray 0 as a ride drops in/out of the feed) can't win on
+// its own — a low reading only becomes the "best window" when its neighbours
+// agree. One-sample windows are a last resort when the data is too sparse.
+function bestWindow(
+  pts: { val: number; time: string }[],
+): { val: number; time: string } | null {
+  if (pts.length === 0) return null;
+  const times = pts.map((p) => new Date(p.time).getTime());
+  let best: { score: number; time: string } | null = null;
+  let bestSparse: { score: number; time: string } | null = null;
+  for (let i = 0; i < pts.length; i++) {
+    let sum = 0;
+    let n = 0;
+    for (let j = 0; j < pts.length; j++) {
+      if (Math.abs(times[j] - times[i]) <= BEST_WINDOW_HALF_MS) {
+        sum += pts[j].val;
+        n++;
+      }
+    }
+    const score = sum / n;
+    const cand = { score, time: pts[i].time };
+    if (n >= 2 && (best === null || score < best.score)) best = cand;
+    if (bestSparse === null || pts[i].val < bestSparse.score) {
+      bestSparse = { score: pts[i].val, time: pts[i].time };
+    }
+  }
+  const chosen = best ?? bestSparse!;
+  return { val: Math.round(chosen.score), time: chosen.time };
+}
+
 export function rideStats(history: RideHistoryEntry[]): RideStats {
-  const pts = (history ?? [])
-    .filter((h) => h.waitTime !== null && h.waitTime !== undefined)
-    .map((h) => ({ val: h.waitTime as number, time: h.snapshotTime }));
+  const pts = numericValues(history);
   if (pts.length < 1) {
     return { hasData: false, current: 0, avg: 0, peak: 0, peakTime: '', best: 0, bestTime: '' };
   }
@@ -100,11 +140,10 @@ export function rideStats(history: RideHistoryEntry[]): RideStats {
   const current = vals[vals.length - 1];
   const avg = Math.round(vals.reduce((s, v) => s + v, 0) / vals.length);
   let peak = pts[0];
-  let best = pts[0];
   for (const p of pts) {
     if (p.val > peak.val) peak = p;
-    if (p.val < best.val) best = p;
   }
+  const best = bestWindow(pts)!;
   return {
     hasData: pts.length > 1,
     current,
@@ -124,18 +163,31 @@ export interface TrendInfo {
 
 // How the line is moving: latest vs ~30 min earlier, mirroring the web's ±6%.
 export function trendInfo(history: RideHistoryEntry[], theme: Theme): TrendInfo | null {
-  const pts = (history ?? []).filter((h) => h.waitTime !== null && h.waitTime !== undefined);
+  const pts = numericValues(history);
   if (pts.length < 2) return null;
   const last = pts[pts.length - 1];
-  const lastT = new Date(last.snapshotTime).getTime();
+  const lastT = new Date(last.time).getTime();
+  
+  // Find the entry closest to 30 minutes before the latest snapshot.
   const target = lastT - 30 * 60 * 1000;
   let back = pts[0];
+  let minDiff = Math.abs(new Date(back.time).getTime() - target);
   for (const p of pts) {
-    if (new Date(p.snapshotTime).getTime() <= target) back = p;
-    else break;
+    const diff = Math.abs(new Date(p.time).getTime() - target);
+    if (diff < minDiff) {
+      minDiff = diff;
+      back = p;
+    }
   }
-  const backVal = back.waitTime as number;
-  const lastVal = last.waitTime as number;
+  
+  // Ensure the closest point is within the [15, 45] minutes window
+  const backT = new Date(back.time).getTime();
+  if (Math.abs(backT - target) > 15 * 60 * 1000) {
+    return { label: 'Holding steady', color: theme.ink3, rot: 90 };
+  }
+  
+  const backVal = back.val;
+  const lastVal = last.val;
   if (backVal <= 0) return { label: 'Holding steady', color: theme.ink3, rot: 90 };
   const pct = Math.round(((lastVal - backVal) / backVal) * 100);
   if (pct >= 6) return { label: `${pct}% busier`, color: theme.busy, rot: 0 };
@@ -143,19 +195,30 @@ export function trendInfo(history: RideHistoryEntry[], theme: Theme): TrendInfo 
   return { label: 'Holding steady', color: theme.ink3, rot: 90 };
 }
 
-// Normalised sparkline path in a 120×34 viewBox from recent history (nulls → 0).
+// Normalised sparkline path in a 120×34 viewBox from recent history.
 // Returns "" when there isn't enough data. Consumed by react-native-svg <Path>.
 export function sparkPath(history: RideHistoryEntry[], count = 12): string {
-  const recent = (history ?? []).slice(-count);
+  const ptsAll = numericValues(history);
+  if (ptsAll.length < 2) return '';
+  const last = ptsAll[ptsAll.length - 1];
+  const cutoff = new Date(last.time).getTime() - 30 * 60 * 1000;
+  const recent = ptsAll.filter((p) => new Date(p.time).getTime() >= cutoff);
   if (recent.length < 2) return '';
-  const pts = recent.map((h) => (h.waitTime == null ? 0 : h.waitTime));
+  const pts = recent.map((p) => p.val);
   const W = 120,
     H = 34,
     p = 3,
     n = pts.length;
   const max = Math.max(10, ...pts);
+  const min = Math.min(...pts);
+  let yMin = 0;
+  if (max > min) {
+    const minVal = min > 0 ? min - Math.max(5, (max - min) * 0.1) : 0;
+    yMin = Math.max(0, minVal);
+  }
+  const range = max - yMin || 1;
   const x = (i: number) => p + (i / (n - 1)) * (W - 2 * p);
-  const y = (v: number) => H - p - (v / max) * (H - 2 * p);
+  const y = (v: number) => H - p - ((v - yMin) / range) * (H - 2 * p);
   let d = `M${x(0).toFixed(1)} ${y(pts[0]).toFixed(1)}`;
   for (let i = 1; i < n; i++) d += ` L${x(i).toFixed(1)} ${y(pts[i]).toFixed(1)}`;
   return d;

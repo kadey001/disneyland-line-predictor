@@ -9,6 +9,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 export const STORAGE_KEYS = {
   favorites: 'linemagic.favorites.v1',
   themeMode: 'linemagic.themeMode.v1',
+  timeRange: 'linemagic.timeRange.v1',
 } as const;
 
 export async function loadJSON<T>(key: string, fallback: T): Promise<T> {

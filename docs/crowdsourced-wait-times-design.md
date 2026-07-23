@@ -2,7 +2,7 @@
 
 Status: Draft / proposal
 Owner: Kelton
-Last updated: 2026-06-30
+Last updated: 2026-07-01
 
 ---
 
@@ -57,10 +57,15 @@ Consequences for this design:
   separate desktop experience. The existing Next.js web app is demoted to an optional, zero-install
   acquisition funnel (SEO / "what's the wait right now" landing) that converts to native installs; it
   is not the product.
-- **Recommended bridge: Capacitor.** It wraps the existing React/Next.js UI into a native shell and
-  exposes background-geolocation and motion via native plugins, so we reuse the current frontend and
-  write only the sensor/state-machine layer natively. Full native (Swift/Kotlin) remains an option if
-  we want the cleanest sensor access without plugin dependencies; React Native is a third path.
+- **Recommended bridge: React Native (Expo).** See `docs/mobile-framework-evaluation.md` for the full
+  Capacitor vs React Native vs full-native breakdown. Capacitor's WebView can't run the DSP-heavy
+  sensing engine and reusing the Next.js UI as-is requires a static-export refactor that loses server
+  components/API routes anyway, so the headline "reuse the frontend" advantage doesn't survive contact
+  with our code. RN (with `@transistorsoft/react-native-background-geolocation` as the sensing backbone
+  and thin custom native modules for the DSP-heavy classification) has the best turnkey background-
+  sensing story and keeps the app to one React/TypeScript codebase plus the untouched Go backend. This
+  is also what's actually been built (`apps/mobile`, Expo/RN). Full native (Swift/Kotlin) remains an
+  option if maximizing the accuracy/battery ceiling becomes the overriding priority.
 
 ---
 
@@ -77,13 +82,32 @@ Consequences for this design:
 The one storage table is `ride_data_history` (`prisma/schema.prisma`): a per-ride time series of
 `standbyWaitTime` (posted) plus a `forecast` JSON blob (upstream's prediction), with a 5-minute
 dedup throttle on unchanged state (`ride_data_history_repository.go:124`). Rides are UUID strings in
-`FilteredAttractions` (`go-services/shared/filtered_rides.go`). **There is no device/user concept and
-no geospatial data anywhere yet.**
+`FilteredAttractions` (`go-services/shared/filtered_rides.go`). **There is no geospatial data or
+on-device sensing anywhere yet** — but note this section otherwise undersells current state: the
+`QueueObservation` / `MeasuredWaitRollup` / `RidePrediction` tables (§8) already exist in
+`prisma/schema.prisma`, and `live-data-collector-service` already exposes working `/observations` and
+`/rollup` handlers (`go-services/live-data-collector-service/main.go`) with backing repositories under
+`go-services/shared/repository`. The web app's frontend types/UI for rendering a measured wait next to
+the posted number also already exist (`src/lib/types.ts`, `src/components/ride-card.tsx`) — but they're
+additive and inert against the live API today, built ahead of the data being available. What's still
+genuinely unbuilt: nothing writes to `RidePrediction` yet (no Go model/repository for it),
+`wait-times-api` doesn't yet actually join rollup data into its served response (so the frontend's
+measured-wait UI renders nothing live), and the mobile app (`apps/mobile`) is **viewer-only** — it
+fetches and renders wait times but has no sensing, geofencing, or on-device detection (see
+`apps/mobile/README.md`: "No sensing yet (that's Milestone M2)"). So Phase 1's *ingest plumbing* (§12)
+and *display scaffolding* are further along than the plan implies; the on-device detection engine
+(§5) and the API-side join that would actually populate it — the hard, novel parts — have not started.
 
-Assets we already have that this plan leans on:
+Assets we already have that this plan leans on — verified, and narrower than they first look:
 
-- `ride-data/disney_wait_times.csv` — ~653k historical posted-wait observations (ride, wait, timestamp, day-of-week).
-- `ride-data/attendance.csv` — daily park attendance back to 2018 (crowd-calendar seed).
+- `ride-data/disney_wait_times.csv` — ~653k posted-wait observations, but it's **Disney California
+  Adventure only** (not Disneyland Park), spanning **July 2024 – June 2025** (one year, 43 rides).
+  Useful for the DCA half of Problem C (§3) and for validating modeling methodology; the Disneyland
+  Park side has no comparable historical CSV and would have to build up from our own
+  `ride_data_history` collection, which has far less than a year of runway so far.
+- `ride-data/attendance.csv` — **not Disney data**. It covers only PortAventura World (Spain) and
+  Tivoli Gardens (Copenhagen), 2018 through July 2022. It cannot seed a Disneyland/DCA crowd calendar
+  and should not be treated as one (see §9.2's revised sourcing).
 
 ---
 
@@ -97,8 +121,10 @@ These are distinct problems with different data needs. Conflating them is the ma
 | **B. Wait will drop soon** | Short-horizon forecast (30–90 min) | trend + throughput velocity + event calendar | "Down ~25 min by 8:30" |
 | **C. Wait at an arbitrary future time** | Seasonal baseline | calendar / crowd index / attendance history | trip planning, "best time to ride" |
 
-Problem **C** is buildable today from the CSVs with zero GPS. Problem **A** is where GPS provides
-unique value. Problem **B** is the most valuable but needs the most data (live throughput density).
+Problem **C**'s time-of-day/day-of-week component is buildable today from the CSVs with zero GPS; the
+*seasonal* component is weaker than "buildable" implies — see the corrected asset description in §2
+and sourcing in §9.2. Problem **A** is where GPS provides unique value. Problem **B** is the most
+valuable but needs the most data (live throughput density).
 
 ---
 
@@ -110,7 +136,7 @@ unique value. Problem **B** is the most valuable but needs the most data (live t
 | Upstream forecast | themeparks.wiki (existing) | High | — | Comparison / ensemble input |
 | **Measured actual wait** | App users (new) | Low–medium, grows | Per completed journey | Ground truth for bias + drop detection |
 | **Queue throughput velocity** | App users (new) | Low–medium | Near real-time | Leading indicator for "drop soon" |
-| Calendar / crowd index | Derived + `attendance.csv` | — | — | Seasonal baseline |
+| Calendar / crowd index | Derived from own posted-wait aggregates (see §9.2) | — | — | Seasonal baseline |
 | Weather | External API (future) | Hourly | — | Crowd & outdoor-ride modifier |
 | Park schedule / events | Config + scrape | — | — | Parade/fireworks/close dips |
 
@@ -127,13 +153,14 @@ Each sensor covers the other's blind spot.
 | Phase of a queue journey | Best signal | Rationale |
 |---|---|---|
 | Which ride | GPS geofence | only GPS knows location |
-| In line vs wandering (outdoors) | GPS **path geometry** | switchback queues trace a tight zigzag; large path length, tiny net displacement; carriage-invariant |
+| In line vs wandering (outdoors) | GPS **path geometry** | large path length relative to tiny net displacement over the dwell window is the robust signal; carriage-invariant. Individual switchback zigzags are *not* reliably resolvable — consumer GPS error (5–15 m in the multipath-heavy built environment around most queues) is comparable to or larger than the 2–5 m switchback spacing, so treat the path-length/displacement ratio and in-polygon dwell as primary, not the zigzag shape itself |
 | In line (indoors, GPS dead) | accelerometer cadence | stop-and-go shuffle survives loss of GPS |
-| Boarded (the journey terminator) | **ride-vehicle vibration** | sustained high-frequency vibration + g-forces; unmistakable; works indoors |
+| Boarded (the journey terminator) | **ride-vehicle vibration** | sustained high-frequency vibration + g-forces, gated by ride-queue geofence context; distinct from walking gait, but not unconditionally unmistakable on its own — see the added false-positive sources in §5.7 (trams, the railroad, Autopia, strollers on rough pavement) |
 
 The boarding detector is the key unlock: ride buildings are usually indoors where GPS dies, so we
-cannot timestamp the end of a wait by position. A ride vehicle's accelerometer fingerprint is wildly
-distinct from any walking gait, so **vibration — not GPS — marks "boarded," anywhere.**
+cannot timestamp the end of a wait by position. A ride vehicle's accelerometer fingerprint is
+distinct from a walking gait, so **vibration — not GPS — marks "boarded," anywhere** — provided it's
+gated by geofence context to rule out other vehicle-like vibration sources in the park (§5.7).
 
 ### 5.2 The queue motion signature
 
@@ -215,9 +242,38 @@ Accelerometer signatures differ by phone carriage (pocket / hand / bag / strolle
 | Confounder | Why it looks like a queue | Discriminator |
 |---|---|---|
 | Merchandise / food / restroom line | also stop-and-go | not inside a ride queue polygon; no terminal vibration; few cycles |
-| Lightning Lane / single rider | short queue near the ride | different entry geofence, short duration → tagged `entryMethod`, excluded from standby medians |
+| Lightning Lane / single rider | short queue near the ride | primarily **duration** — LL/single-rider journeys are short; entry geofence is a secondary signal only, since LL and standby entrances are often within GPS error of each other and can be hard to separate on location alone → tagged `entryMethod`, excluded from standby medians |
 | Watching a show / parade | stationary | no periodic advance; no boarding |
 | Dense-crowd walking | slow | continuous, not advance-then-hold; no stationary holds |
+| Parking tram / monorail / railroad / Autopia / stroller on rough pavement | sustained vehicle-like vibration, same as boarding | not inside a ride-queue boarding geofence; wrong duration/speed profile for the specific ride's vehicle fingerprint — this is why boarding detection must be geofence-gated, not vibration-only (§5.1) |
+
+### 5.8 OS-level platform constraints
+
+Real limits on iOS/Android background sensing that the design must account for, not just the abstract
+tiering in §5.5:
+
+- **iOS caps an app at 20 simultaneously monitored geofence regions.** Today's filtered-ride list is
+  ~17 rides across both parks (`FilteredAttractions`); at 2 circles/ride (queue-enter + boarding, §8)
+  that's already ~34 regions — over the cap before Phase 4's "full park coverage" is even in scope. Fix:
+  dynamically re-register the nearest N regions on significant-location-change / region-exit rather
+  than statically registering every ride's geofences at launch.
+- **Background accelerometer sampling on iOS effectively requires the app to be kept alive**, which in
+  practice means an active background-location session (raw motion access without an anchoring
+  location session gets suspended by the OS). This matters most exactly where indoor detection depends
+  on it — indoor queues are where GPS is dead and motion cadence is the only signal, so the state
+  machine's Tier 2/3 escalation (§5.5) needs to hold a location session open through `IN_QUEUE` even
+  though GPS fixes themselves are unusable indoors, purely to keep the process alive for the
+  accelerometer.
+- **Android requires a foreground service (persistent notification) for sustained background sensing**
+  on API 29+ (Android 10+). This is a real UX cost — a visible "Line Magic is tracking your queue"
+  notification for the duration of `NEAR_QUEUE`/`IN_QUEUE` — that should be designed intentionally
+  (framed as transparency/trust-building) rather than treated as a background implementation detail,
+  since it directly affects the opt-in and retention funnel (§10, §14).
+- **App Store review (Guideline 2.5.4, background location):** Apple requires background location to
+  power a user-visible feature. The value exchange here ("your background timing improves everyone's
+  predictions, including yours") is a defensible argument, but it should be prepared explicitly for
+  review rather than assumed to pass — pair it with a clear in-app explanation of what runs in the
+  background and why, surfaced at the consent screen (§6).
 
 ---
 
@@ -229,7 +285,12 @@ first-class design constraint, not an afterthought.
 - **Detection runs on-device.** Raw GPS tracks and raw accelerometer streams never leave the phone.
 - **Thick client uploads only a finished journey** (see §7.2): ride id, two timestamps, confidence,
   entry method, a rotating salted device hash, app version. No coordinates. This is data minimization
-  and it makes App Store / Play review dramatically easier.
+  and it makes App Store / Play review dramatically easier — but be precise about what it does and
+  doesn't achieve: a (rideId, queueEnteredAt, boardedAt) tuple is still location data — it places a
+  device at a specific ride at a specific time, even without lat/lng. "No coordinates" reduces
+  precision and blast radius (no trajectory, no cross-ride tracking), it doesn't make the payload
+  non-locational. Retention limits and the minimum-sample-count gate on rollups (below) are what
+  actually bound exposure, not the absence of coordinates alone.
 - **Explicit, revocable opt-in** with a plain-language explanation of what's collected and why.
   Background-location permission is requested with clear justification and the feature degrades
   gracefully to foreground-only if denied.
@@ -237,12 +298,16 @@ first-class design constraint, not an afterthought.
   (§1, Platform decision), the goal is to maximize the opt-in funnel: a frictionless first-run consent,
   a clear value exchange ("contribute anonymous timing, get better predictions"), and sensing kept on
   by default *for users who have opted in*. We never sense without opt-in, but we make opting in easy.
-- **No identity.** The device hash is for dedup/abuse only, salted and rotated; it is not tied to an
-  account or advertising id.
+- **No identity, but rotation is a deliberate tradeoff against abuse resistance.** The device hash is
+  for dedup/abuse only, salted and rotated; it is not tied to an account or advertising id. Note the
+  tension with §7.3's per-device rate caps: a hash that rotates too frequently lets a Sybil attacker
+  simply wait for rotation to reset their rate-cap budget. Pick a rotation period (e.g. daily) that
+  still bounds submissions per calendar day per device — rotate for privacy, but not faster than the
+  rate-cap window needs.
 - **Aggregation before exposure.** User-facing numbers come from rollups with a minimum sample count
   (§8), never from a single person's trace.
 - **Retention.** Raw `queue_observation` rows are pruned after a short window; only aggregated
-  rollups are kept long-term (§11.3).
+  rollups are kept long-term (§11.3). `ride_prediction` rows also need a retention policy — see §11.3.
 
 ---
 
@@ -376,6 +441,11 @@ model RidePrediction {
 }
 ```
 
+Note: the `@@index([rideId])` on both `MeasuredWaitRollup` and `RidePrediction` is redundant —
+`rideId` is already the leading column of each `@@id` composite key, so Postgres serves `rideId`-only
+lookups from the primary key index. Harmless (a small write-amplification cost, no correctness issue)
+and trivially droppable whenever the schema is next touched; not worth a migration on its own.
+
 Geofences for v1 live as code config next to `FilteredAttractions` (consistent with current pattern),
 center + radius circles to start, separate circles for queue-entry and boarding. Move to a DB table
 later — Disneyland's overflow switchbacks mean geofences need retuning without a redeploy.
@@ -406,8 +476,15 @@ point estimate.
 
 ### 9.2 Two-stage structure
 
-1. **Daily crowd-index model** — predict a single "how busy is the park today" number from the
-   calendar features. Trained partly on `attendance.csv`.
+1. **Daily crowd-index model** — predict a single "how busy is the park today" number from calendar
+   features. **Not trained on `attendance.csv`** — that file has no Disney parks and ends in 2022
+   (§2), so it cannot seed a Disneyland/DCA calendar. Instead derive the index from our own data: a
+   daily aggregate of posted waits across the filtered rides (e.g. median or park-open-hours-weighted
+   mean standby, already implicitly a crowd proxy) regressed against calendar features (day-of-week,
+   holiday flags, school-break windows). This only needs `ride_data_history`/the DCA CSV, which we
+   actually have; `attendance.csv` may still be useful as an out-of-domain sanity check on
+   seasonality *shape* (e.g. "do July and December both spike relative to shoulder months"), not as
+   training data.
 2. **Intraday wait model** — predict ride wait from `f(crowd_index, time_of_day, ride, recent_trend,
    current_bias, event_flags)`.
 
@@ -476,7 +553,12 @@ Two separate streams, two answers.
 | Usable GBM baseline | ~3 months dense data (CSV already exceeds this) |
 | Seasonal confidence | 1 year minimum, 2+ ideal (holidays recur once/year) |
 
-The 653k-row CSV + attendance back to 2018 means **Problem C (baseline) is trainable now.**
+The 653k-row DCA CSV (one year, Jul 2024–Jun 2025) means **time-of-day/day-of-week/GBM-baseline
+components of Problem C are trainable now for DCA.** By this table's own threshold, one year clears
+only the *minimum* seasonal bar (each holiday appears exactly once, so the model can't yet distinguish
+a real holiday effect from that year's noise) — treat first-pass seasonal output as provisional until
+a second year of data lands. Disneyland Park has no equivalent historical CSV (§2); its baseline has to
+build up from live `ride_data_history` collection, which is running but young.
 
 ### Stream B — GPS journeys (the binding constraint)
 
@@ -500,6 +582,8 @@ first-run permission UX the single highest-leverage product lever (§6).
 Worked example, Big Thunder: ~1,800 boards/hr, ~60% standby (the rest Lightning Lane / single rider)
 ≈ 1,080 standby boards/hr, assuming ~75–80% clean-trace:
 
+**Optimistic case** (original — 55–65% Always-location grant rate):
+
 | Stage | Early | Growth | Popular |
 |---|---|---|---|
 | Install penetration | 2% | 5% | 10% |
@@ -511,22 +595,52 @@ Worked example, Big Thunder: ~1,800 boards/hr, ~60% standby (the rest Lightning 
 
 (✅ = clears the ~8–15 threshold for a stable median.)
 
+The 55–65% grant-rate assumption was too optimistic. Consumer-app "Always" location grant rates
+typically land in the **10–30%** range even with good value-exchange UX — iOS actively re-prompts
+users to downgrade "Always" grants ("App has used your location N times in the background"), and
+Android's foreground-service requirement for sustained background sensing (post-Android 10, a
+persistent notification) adds its own attrition. Re-running the same worked example at 15/25/40%
+grant rates:
+
+**Pessimistic case** (15–40% Always-location grant rate):
+
+| Stage | Early | Growth | Popular |
+|---|---|---|---|
+| Install penetration | 2% | 5% | 10% |
+| Background opt-in | 15% | 25% | 40% |
+| Usable standby journeys/hr | ~2.5 | ~10.5 | ~33.5 |
+| Per 15-min bucket | ~0.6 | ~2.6 | ~8.4 ✅ |
+| Per 30-min bucket | ~1.3 | ~5.3 | ~17 ✅ |
+| Per 60-min bucket | ~2.5 | ~10.5 ✅ | ~33.5 ✅ |
+
+Under this case, only the **Popular** stage clears the stable-median threshold at any bucket size, and
+**Early/Growth need hourly buckets** (Growth barely clears; Early doesn't clear at all until install
+penetration itself grows past the 2% floor). This changes the phase-gate reading materially: Phase 2
+("bias correction … top rides clear the sample-density threshold," §12) should be planned against
+hourly buckets and the Popular-tier install base, not the optimistic Early-tier numbers. Track the
+actual grant rate from day one (§14) and treat both tables as bracketing, not the pessimistic one as
+a worst case that won't happen.
+
 Implications:
 
-- **Bias correction works from day one.** Even the Early column (~9 clean journeys/hr on a top ride),
-  pooled over 2–4 weeks, is ample for the slow-changing bias surface. Debiasing and the
-  "artificially high" flag do not wait for scale.
-- **Granularity scales with penetration.** At Early penetration only hourly buckets are viable; at
-  Growth, 30-min; at Popular, live 15-min medians. Coarsen the bucket when data is thin rather than
-  publishing a noisy number — the `sampleCount` gate (§8) enforces this automatically.
-- **Live "drop soon"** on a single ride wants Growth-level penetration (or 30-min buckets), since it
-  needs enough recent journeys to estimate throughput velocity in near-real-time.
+- **Bias correction still works from day one, but slower than the optimistic case implies.** Even the
+  pessimistic Early column (~2.5 clean journeys/hr on a top ride), pooled over 6–8+ weeks instead of
+  2–4, is still enough for the slow-changing bias surface — debiasing doesn't require scale, just more
+  patience than originally stated.
+- **Granularity scales with penetration**, more conservatively than first drafted: hourly buckets
+  dominate until Popular-tier penetration, where 15–30-min buckets become viable. Coarsen the bucket
+  when data is thin rather than publishing a noisy number — the `sampleCount` gate (§8) enforces this
+  automatically regardless of which case plays out.
+- **Live "drop soon"** on a single ride wants Popular-level penetration under the pessimistic case (not
+  Growth), since it needs enough recent journeys to estimate throughput velocity in near-real-time.
 - **Classifier training** is limited by **carriage diversity, not raw count**: ~50–150 labeled to
-  bootstrap, low thousands self-labeled for robustness, spread across pocket/hand/bag/stroller.
+  bootstrap, low thousands self-labeled for robustness, spread across pocket/hand/bag/stroller. This is
+  independent of the grant-rate case since it accumulates across all users over time, not per-bucket.
 
-Practical reading: a few hundred opted-in daily in-park users gives solid debiasing on the top rides
-immediately; real-time per-bucket drop detection arrives as the install base and Always-location grant
-rate grow.
+Practical reading: a few hundred opted-in daily in-park users still gives workable (if hourly-bucketed)
+debiasing on the top rides early on; real-time per-bucket drop detection is realistically a
+Popular-tier-penetration capability, not a Growth-tier one, until we have measured our own grant rate
+and can move off these projections.
 
 ---
 
@@ -553,16 +667,26 @@ real scale arrives.
 | Storage growth | raw observations accumulate | short retention on raw, long retention on rollups (§11.3) |
 | Model training | could be expensive if naive | scheduled batch Job, CPU-only, incremental retrain |
 | Egress | large API payloads | existing compression + `window_hours` param already in `wait-times-api` |
+| **`@transistorsoft/react-native-background-geolocation`** | **commercial license, not covered by the infra numbers below** | budget for it explicitly — see `docs/mobile-framework-evaluation.md`; it's the recommended sensing backbone (§1) and its licensing cost is separate from and additive to the Cloud infra cost |
 
-Rough incremental cost at low–moderate scale: **single-digit dollars/month** on top of the existing
-baseline, dominated by Cloud SQL. The architecture only forces a Cloud SQL tier bump when sustained
-write volume or connection count climbs — at which point the value (penetration) justifies it.
+Rough incremental **infra** cost at low–moderate scale: **single-digit dollars/month** on top of the
+existing baseline, dominated by Cloud SQL. The architecture only forces a Cloud SQL tier bump when
+sustained write volume or connection count climbs — at which point the value (penetration) justifies
+it. This figure excludes the transistorsoft license, which is a separate recurring line item to budget
+before Phase 1 (§12) begins.
 
 ### 11.3 Data lifecycle
 
 - `queue_observation` (raw): retain ~30–90 days, then prune (the existing
   `.github/workflows/database-maintenance.yml` is the natural home for this job).
-- `measured_wait_rollup` + `ride_prediction`: retain long-term (small, valuable for training).
+- `measured_wait_rollup`: retain long-term (small, valuable for training).
+- `ride_prediction`: **needs its own retention policy, distinct from the rollup table.** At 15-min
+  recompute × 4 horizons (0/30/60/90 per §8) × ~17 rides, stale rows accumulate continuously and most
+  have no long-term value once their `targetTime` has passed and the outcome is known (a superseded
+  nowcast isn't needed for training the way a rollup is — the rollup already captures the same ground
+  truth more compactly). Prune rows once `targetTime` is well in the past (e.g. same ~30–90 day window
+  as raw observations), keeping only what's needed for retrospective accuracy backtesting (§9.6), which
+  can be satisfied by a much smaller periodic sample rather than every row.
 - Consider monthly partitioning / a `last_updated`-style bounded index on the raw table as it grows,
   mirroring the 24-hour bounding window already used in `GetLatestRideDataForAllRides`.
 
@@ -573,18 +697,27 @@ write volume or connection count climbs — at which point the value (penetratio
 Each phase ships standalone value and has an explicit exit criterion before the next begins.
 
 ### Phase 0 — Baseline model, no GPS, no app yet (weeks)
-- Train the crowd-index + intraday GBM on `disney_wait_times.csv` + `attendance.csv`.
+- Train the crowd-index + intraday GBM on `disney_wait_times.csv` (DCA-only, one year — §2) plus our
+  own `ride_data_history` for Disneyland Park; derive the crowd index from own posted-wait aggregates
+  rather than `attendance.csv`, which has no Disney data (§2, §9.2). `attendance.csv` may still be
+  used as an out-of-domain seasonality-shape sanity check, not as training input.
 - Add `RidePrediction` table; a batch Job writes predictions; `wait-times-api` serves them; the
   existing web app shows "predicted wait" and a best-time-to-ride view. This ships value before the
   native app exists and validates the model.
 - **Exit:** model beats both baselines (posted-as-prediction and upstream forecast) on backtests.
 
 ### Phase 1 — Native app shell + ingest + detection MVP (internal)
-- Stand up the native app (Capacitor wrapping the existing React UI, plus native background-geolocation
-  and motion plugins). This single app is the destination for both viewing and sensing going forward.
-- `QueueObservation` + `MeasuredWaitRollup` tables; `/observations` ingest; `/rollup` job.
+- Native app shell (Expo/React Native, `apps/mobile`) and backend ingest are **already underway and
+  partly done**: `QueueObservation` + `MeasuredWaitRollup` tables, `/observations` ingest, and `/rollup`
+  job all exist (§2). What's not started: wiring `@transistorsoft/react-native-background-geolocation`
+  as the sensing backbone and the thin custom native modules for DSP-heavy classification (§1) — budget
+  the transistorsoft license before this work starts (§11.2) — and the mobile app is still viewer-only
+  with no sensing code (§2).
 - On-device thick-client state machine for ~3 outdoor rides (Big Thunder, Space, Jungle Cruise);
-  internal testers; bootstrap self-labeling with the "I'm in line" button.
+  internal testers; bootstrap self-labeling with the "I'm in line" button. This is the actual remaining
+  Phase 1 work — the hard, unstarted part.
+- Design the geofence re-registration strategy up front (nearest-N dynamic registration, §5.8) even at
+  3 rides, since it's needed well before Phase 4's full-park coverage hits iOS's 20-region cap.
 - **Exit:** detected journeys' measured waits correlate with the posted curve's shape.
 
 ### Phase 2 — Bias correction + "inflated" flag (limited release)
@@ -609,10 +742,13 @@ Each phase ships standalone value and has an explicit exit criterion before the 
 | Cold start / low penetration | thin GPS, no live medians | lean on bias-correction (pooled, slow-changing); ship Phase 0 value first |
 | Indoor GPS dropout | can't position in ride building | use motion indoors; vibration for boarding |
 | Battery drain | uninstalls, bad reviews | tiered sensing; expensive sensors only inside geofence |
-| Privacy / app-store rejection | blocked launch | on-device detection, no coordinates uploaded, explicit consent, data minimization |
+| Privacy / app-store rejection | blocked launch | on-device detection, no coordinates uploaded, explicit consent, data minimization, explicit Guideline 2.5.4 justification prepared for review (§5.8) |
 | Data poisoning / Sybil | manipulated numbers | attestation, rate caps, robust stats, posted-feed cross-check |
 | Geofence drift (overflow queues) | misattribution | tolerant polygons; move geofences to DB for fast retuning |
-| Lightning Lane contamination | deflated standby medians | `entryMethod` tagging; exclude non-standby |
+| iOS 20-region geofence cap | can't monitor full ride set, blocks Phase 4 full-park coverage | dynamic nearest-N region registration (§5.8), designed in starting Phase 1 |
+| Lower-than-assumed Always-location grant rate | slower ramp than optimistic case implied | plan phase gates against the pessimistic funnel case (§10); measure actual rate early |
+| Lightning Lane contamination | deflated standby medians | `entryMethod` tagging (duration-primary, entry-geofence secondary — §5.7); exclude non-standby |
+| Vehicle-vibration false positives (trams, railroad, Autopia, strollers) | mislabeled boarding events | geofence-gated boarding detection, not vibration alone (§5.1, §5.7) |
 | Model staleness / new-ride hype | drift | continuous retrain; days-since-open feature |
 
 ---
@@ -625,7 +761,13 @@ Each phase ships standalone value and has an explicit exit criterion before the 
 - **Drop prediction**: precision/recall and median lead time vs the posted sign updating.
 - **Coverage**: number of rides clearing the per-bucket sample-density threshold.
 - **Funnel**: install penetration, **Always-location grant rate** (the binding constraint per §10),
-  sensing opt-in rate, and clean-trace rate — tracked per the funnel model in §10.
+  sensing opt-in rate, and clean-trace rate — tracked per the funnel model in §10. Measure this rate
+  as early as possible against the optimistic (55–65%) and pessimistic (15–40%) brackets in §10 to know
+  which phase-gate timeline is real.
+- **Grant retention**: rate at which users who initially grant Always-location later downgrade it
+  (iOS's periodic re-prompt is the main driver) or revoke sensing opt-in entirely. The funnel metric
+  above is a point-in-time snapshot; retention is what determines whether the usable-journey rate holds
+  up over the following weeks rather than decaying after initial install.
 - **Health**: battery impact per session, retention of opted-in users.
 - **Cost**: incremental $/month stays sub-baseline until penetration justifies a tier bump.
 
@@ -633,9 +775,6 @@ Each phase ships standalone value and has an explicit exit criterion before the 
 
 ## 15. Open questions
 
-- Native implementation path: **React Native recommended** — see `docs/mobile-framework-evaluation.md`
-  for the Capacitor vs React Native vs full-native breakdown. (The native-vs-web question itself is
-  resolved — see §1, Platform decision.)
 - Weather and park-schedule data sources — which APIs, and licensing.
 - Exact geofence authoring workflow (survey on foot vs trace from sat imagery + tester calibration).
 - Where model training runs long-term (Cloud Run Job vs Vertex AI) once retraining is frequent.
