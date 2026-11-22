@@ -54,6 +54,19 @@ describe("calculateWaitTimeTrends", () => {
         expect(trends.map((t) => t.trend)).toEqual([10, 10]);
     });
 
+    it("treats a non-operating snapshot as a closure even when its wait is 0", () => {
+        const at = (min: number, waitTime: number, status: string): RideHistoryEntry => ({ ...entry(MIDDAY, min, waitTime), status });
+        const trends = calculateWaitTimeTrends([
+            at(0, 0, "CLOSED"), // the feed records a closed ride as 0
+            at(10, 20, "OPERATING"),
+            at(20, 30, "OPERATING"),
+            at(30, 0, "DOWN"),
+            at(40, 25, "OPERATING"),
+        ]);
+        // Only 20→30 is a real change; 0→20, 30→0 and 0→25 are the ride opening/stopping.
+        expect(trends.map((t) => t.trend)).toEqual([10]);
+    });
+
     it("returns [] when every pair touches a null", () => {
         expect(
             calculateWaitTimeTrends([

@@ -1,6 +1,11 @@
 import type { RideHistoryEntry, RideWaitTimeTrends } from "./types";
 import { getPacificHour } from "./utils";
 
+/** Legacy rows carry no status and are trusted as operating. */
+function isClosed(entry: RideHistoryEntry): boolean {
+    return entry.status !== undefined && entry.status !== "OPERATING";
+}
+
 export function calculateWaitTimeTrends(
     history: RideHistoryEntry[]
 ): { trend: number; startTime: Date; endTime: Date }[] {
@@ -18,9 +23,11 @@ export function calculateWaitTimeTrends(
     for (let i = 1; i < filteredHistory.length; i++) {
         const prev = filteredHistory[i - 1];
         const curr = filteredHistory[i];
-        // A null wait time means the ride was closed at that snapshot; a delta
+        // A null wait time — or a non-operating status, which the feed records
+        // with a wait of 0 — means the ride was closed at that snapshot; a delta
         // across a closure isn't meaningful, so skip it.
         if (prev.waitTime === null || curr.waitTime === null) continue;
+        if (isClosed(prev) || isClosed(curr)) continue;
         trends.push({
             trend: curr.waitTime - prev.waitTime,
             startTime: new Date(prev.snapshotTime),

@@ -11,7 +11,8 @@ import (
 
 // QueueObservationRepository handles writes to the queue_observation table.
 type QueueObservationRepository struct {
-	pool *pgxpool.Pool
+	pool     *pgxpool.Pool
+	ownsPool bool
 }
 
 // NewQueueObservationRepository creates a repository backed by a Cloud SQL pool.
@@ -20,7 +21,13 @@ func NewQueueObservationRepository() (*QueueObservationRepository, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create database connection: %w", err)
 	}
-	return &QueueObservationRepository{pool: pool}, nil
+	return &QueueObservationRepository{pool: pool, ownsPool: true}, nil
+}
+
+// NewQueueObservationRepositoryWithPool reuses an existing pool rather than
+// opening one per request. Close is a no-op for a borrowed pool.
+func NewQueueObservationRepositoryWithPool(pool *pgxpool.Pool) *QueueObservationRepository {
+	return &QueueObservationRepository{pool: pool, ownsPool: false}
 }
 
 // InsertObservation persists a validated journey and returns its new id. The
@@ -67,9 +74,9 @@ func (r *QueueObservationRepository) CountRecentByDevice(ctx context.Context, de
 	return hourCount, dayCount, nil
 }
 
-// Close releases the connection pool.
+// Close releases the connection pool if this repository owns it.
 func (r *QueueObservationRepository) Close() error {
-	if r.pool != nil {
+	if r.pool != nil && r.ownsPool {
 		r.pool.Close()
 	}
 	return nil

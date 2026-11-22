@@ -37,6 +37,11 @@ UTC = ZoneInfo("UTC")
 DL_PARK_ID = "7340550b-c14d-4def-80bb-acdb51d49a66"
 ARTIFACTS = Path(__file__).parent / "artifacts"
 
+# The collector writes at least every ~5 min while a ride is open, so a newest
+# reading older than this means the feed stalled for that ride; forecasting off
+# it would anchor "posted now" on a stale number.
+MAX_READING_AGE = timedelta(minutes=30)
+
 
 @dataclass
 class Bundle:
@@ -75,19 +80,41 @@ def connect():
 
 
 def recent_waits(db, ride_ids: list[str]) -> pd.DataFrame:
+    # All statuses, not just OPERATING: usable_waits() needs each ride's newest
+    # status to tell "open now" from "closed since its last open reading".
     rows = db.run(
         """
-        SELECT ride_id, last_updated, standby_wait_time
+        SELECT ride_id, last_updated, standby_wait_time, status
         FROM ride_data_history
         WHERE ride_id = ANY(:ids)
           AND last_updated > NOW() - INTERVAL '2 hours'
-          AND standby_wait_time IS NOT NULL
-          AND status = 'OPERATING'
         ORDER BY ride_id, last_updated
         """,
         ids=ride_ids,
     )
-    return pd.DataFrame(rows, columns=["ride_id", "last_updated", "standby_wait_time"])
+    return pd.DataFrame(rows, columns=["ride_id", "last_updated", "standby_wait_time", "status"])
+
+
+def usable_waits(waits: pd.DataFrame, now_utc: datetime) -> pd.DataFrame:
+    """Keep the OPERATING, non-null readings of rides that are open *now* with a
+    fresh reading. A ride whose newest row is closed/down, or whose newest
+    reading is older than MAX_READING_AGE, gets no forecast this tick rather
+    than one anchored on an out-of-date posted wait. last_updated is UTC (naive
+    from the DB's timestamp column, tz-aware from the API)."""
+    if waits.empty:
+        return waits
+    w = waits.copy()
+    w["last_updated"] = pd.to_datetime(w["last_updated"], utc=True)
+    w = w.sort_values(["ride_id", "last_updated"])
+    newest = w.groupby("ride_id").tail(1)
+    ok = newest[
+        (newest["status"] == "OPERATING")
+        & newest["standby_wait_time"].notna()
+        & (pd.Timestamp(now_utc) - newest["last_updated"] <= MAX_READING_AGE)
+    ]["ride_id"]
+    return w[
+        w["ride_id"].isin(ok) & (w["status"] == "OPERATING") & w["standby_wait_time"].notna()
+    ].reset_index(drop=True)
 
 
 def build_predictions(bundle: Bundle, waits: pd.DataFrame, now_local: datetime) -> list[dict]:
@@ -185,15 +212,15 @@ def main() -> None:
                     with urllib.request.urlopen(f"{API}/wait-times?ride_id={rid}&window_hours=2", timeout=30) as resp:
                         data = json.load(resp)
                     for e in data.get("groupedRidesHistory", {}).get(rid, []):
-                        if e.get("status") == "OPERATING" and e.get("waitTime") is not None:
-                            waits_rows.append({"ride_id": rid, "last_updated": pd.Timestamp(e["snapshotTime"]),
-                                               "standby_wait_time": e["waitTime"]})
+                        waits_rows.append({"ride_id": rid, "last_updated": pd.Timestamp(e["snapshotTime"]),
+                                           "standby_wait_time": e.get("waitTime"), "status": e.get("status")})
                 waits = pd.DataFrame(waits_rows)
             else:
                 waits = recent_waits(db, b.ride_ids)
 
+            waits = usable_waits(waits, now_local.astimezone(UTC))
             if waits.empty:
-                print(f"[{b.name}] no recent OPERATING posted waits; skipping.")
+                print(f"[{b.name}] no rides open with a fresh posted wait; skipping.")
                 continue
             rows = build_predictions(b, waits, now_local)
             if args.dry_run:

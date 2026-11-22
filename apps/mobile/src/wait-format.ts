@@ -86,6 +86,33 @@ function numericValues(history: RideHistoryEntry[]): { val: number; time: string
     .map((h) => ({ val: h.waitTime as number, time: h.snapshotTime }));
 }
 
+const pacificDayFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Los_Angeles',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+// "YYYY-MM-DD" of d in Pacific time; built from parts so locale order can't matter.
+function pacificDayKey(d: Date): string {
+  const parts = pacificDayFormatter.formatToParts(d);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
+// The samples from the current Disneyland (Pacific) calendar day, oldest→newest.
+// The "today" stat cards are computed from this rather than from the chart's
+// range filter, so "Peak today" means today. Ported from the web.
+export function pacificDayHistory(history: RideHistoryEntry[], now: Date = new Date()): RideHistoryEntry[] {
+  const today = pacificDayKey(now);
+  return (history ?? [])
+    .filter((h) => {
+      const t = new Date(h.snapshotTime);
+      return !isNaN(t.getTime()) && pacificDayKey(t) === today;
+    })
+    .sort((a, b) => new Date(a.snapshotTime).getTime() - new Date(b.snapshotTime).getTime());
+}
+
 export interface RideStats {
   hasData: boolean;
   current: number;

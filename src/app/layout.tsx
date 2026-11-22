@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Cormorant_Garamond, Mulish } from "next/font/google";
 import { ThemeProvider } from "@/providers";
 import "./globals.css";
@@ -8,7 +8,6 @@ import SkyBackground from "@/components/sky-background";
 import { Analytics } from "@vercel/analytics/next"
 import { SpeedInsights } from "@vercel/speed-insights/next"
 import { ErrorBoundaryWrapper } from "@/components/error-boundary-wrapper";
-import { ClientProviders } from "@/components/ClientProviders";
 
 const cormorant = Cormorant_Garamond({
   variable: "--font-cormorant",
@@ -24,9 +23,25 @@ const mulish = Mulish({
   display: "swap",
 });
 
+const DESCRIPTION = "Less waiting, more wonder. Live ride wait times, what's usual for this hour, and where each line is heading next.";
+
 export const metadata: Metadata = {
-  title: "Line Magic — Live Wait Times",
-  description: "Less waiting, more wonder. Live ride wait times, hourly trends, and the shortest lines right now.",
+  title: { default: "Line Magic — Live Wait Times", template: "%s · Line Magic" },
+  description: DESCRIPTION,
+  applicationName: "Line Magic",
+  openGraph: {
+    title: "Line Magic — Live Wait Times",
+    description: DESCRIPTION,
+    siteName: "Line Magic",
+    type: "website",
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: dark)", color: "#13112e" },
+    { media: "(prefers-color-scheme: light)", color: "#a9daff" },
+  ],
 };
 
 export default function RootLayout({
@@ -40,18 +55,17 @@ export default function RootLayout({
         className={`${cormorant.variable} ${mulish.variable} antialiased min-h-screen flex flex-col`}
       >
         <ErrorBoundaryWrapper>
-          <ClientProviders>
-            <ThemeProvider>
-              <SkyBackground />
-              <Header />
-              <main className="relative z-[1] flex-1">
-                {children}
-                {process.env.NODE_ENV === 'production' && <Analytics />}
-                {process.env.NODE_ENV === 'production' && <SpeedInsights />}
-              </main>
-              <Footer />
-            </ThemeProvider>
-          </ClientProviders>
+          <ThemeProvider>
+            <a href="#main" className="lm-skip">Skip to content</a>
+            <SkyBackground />
+            <Header />
+            <main id="main" className="relative z-[1] flex-1">
+              {children}
+            </main>
+            <Footer />
+            {process.env.NODE_ENV === 'production' && <Analytics />}
+            {process.env.NODE_ENV === 'production' && <SpeedInsights />}
+          </ThemeProvider>
         </ErrorBoundaryWrapper>
       </body>
     </html>

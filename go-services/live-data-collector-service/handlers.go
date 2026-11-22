@@ -77,13 +77,13 @@ func collectHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Initialize repository and service
-	repo, err := repository.NewRideDataHistoryRepository()
+	pool, err := getPool()
 	if err != nil {
 		logger.Errorf("Failed to initialize repository: %v", err)
 		writeErrorResponse(w, http.StatusInternalServerError, "Failed to initialize database connection")
 		return
 	}
-	defer repo.Close()
+	repo := repository.NewRideDataHistoryRepositoryWithPool(pool)
 
 	rideDataService := service.NewRideDataHistoryService(repo, logger)
 
@@ -195,13 +195,13 @@ func observationsHandler(w http.ResponseWriter, r *http.Request) {
 	// TODO(M2): verify payload.Attestation (Play Integrity / App Attest) before
 	// insert (design doc §7.3). Needs the store accounts; not yet implemented.
 
-	repo, err := repository.NewQueueObservationRepository()
+	pool, err := getPool()
 	if err != nil {
 		logger.Errorf("Failed to initialize observation repository: %v", err)
 		writeErrorResponse(w, http.StatusInternalServerError, "Failed to initialize database connection")
 		return
 	}
-	defer repo.Close()
+	repo := repository.NewQueueObservationRepositoryWithPool(pool)
 
 	// Per-device rate caps (design doc §7.3). 429 is deliberate: the app's
 	// upload queue treats it as transient and retries with backoff, so a
@@ -281,13 +281,13 @@ func rollupHandler(w http.ResponseWriter, r *http.Request) {
 	// TODO(M2): like /collect, /rollup should only be reachable by the scheduler
 	// (Cloud Run IAM / OIDC), not the public internet.
 
-	repo, err := repository.NewMeasuredWaitRollupRepository()
+	pool, err := getPool()
 	if err != nil {
 		logger.Errorf("Failed to initialize rollup repository: %v", err)
 		writeErrorResponse(w, http.StatusInternalServerError, "Failed to initialize database connection")
 		return
 	}
-	defer repo.Close()
+	repo := repository.NewMeasuredWaitRollupRepositoryWithPool(pool)
 
 	if err := repo.HealthCheck(ctx); err != nil {
 		logger.Errorf("Rollup health check failed: %v", err)

@@ -27,6 +27,11 @@ const (
 	ServiceName    = "wait-times-api"
 	ServiceVersion = "1.0.0"
 	DataHours      = 24 * time.Hour
+	// Caps on the caller-supplied window_hours. The endpoint is public and
+	// db-f1-micro is small: an all-rides request is capped at a week, while a
+	// single ride may pull up to a year (ml/live_data.py trains on that).
+	MaxWindowHoursAllRides = 24 * 7
+	MaxWindowHoursOneRide  = 24 * 365
 	RequestTimeout = 30 * time.Second
 )
 

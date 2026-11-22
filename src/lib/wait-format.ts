@@ -1,5 +1,6 @@
 import type { RideHistoryEntry } from "./types";
 import { formatDateToChartAxis } from "./utils";
+import { parkDayOf } from "./pacific-time";
 
 /**
  * Wait-time presentation helpers shared by the home, grid, and detail screens.
@@ -21,21 +22,49 @@ export function isOperating(status?: string | null): boolean {
     return status === "OPERATING";
 }
 
+export type StatusKind = "open" | "down" | "closed" | "refurb" | "delayed" | "unknown";
+
 export interface StatusMeta {
+    /** Operating with a posted wait we can show. */
     isOpen: boolean;
+    kind: StatusKind;
     label: string;
     color: string;
     bg: string;
 }
 
-/** Compact status pill metadata used on cards and the detail header. */
-export function statusMeta(status: string | undefined | null, waitTime: number | null): StatusMeta {
-    const open = isOperating(status) && waitTime !== null && waitTime !== undefined;
-    if (isOperating(status)) {
-        return { isOpen: open, label: "Open", color: "var(--open)", bg: "rgba(99,214,166,0.14)" };
+const tint = (color: string) => `color-mix(in srgb, ${color} 16%, transparent)`;
+
+function meta(isOpen: boolean, kind: StatusKind, label: string, color: string): StatusMeta {
+    return { isOpen, kind, label, color, bg: tint(color) };
+}
+
+/**
+ * Status pill metadata used on cards and the detail header. The feed reports
+ * OPERATING, DOWN (an unplanned stop — usually back within the hour), CLOSED
+ * (outside the ride's hours) and REFURBISHMENT (out for days or weeks); they
+ * mean different things to someone deciding where to walk next, so each gets
+ * its own label. `stale` marks a reading too old to present as live.
+ */
+export function statusMeta(
+    status: string | undefined | null,
+    waitTime: number | null | undefined,
+    opts: { stale?: boolean } = {},
+): StatusMeta {
+    const hasWait = waitTime !== null && waitTime !== undefined;
+    if (opts.stale) return meta(false, "delayed", "Data delayed", "var(--mod)");
+    switch (status) {
+        case "OPERATING":
+            return meta(hasWait, "open", "Open", "var(--open)");
+        case "DOWN":
+            return meta(false, "down", "Temporarily down", "var(--busy)");
+        case "REFURBISHMENT":
+            return meta(false, "refurb", "Refurbishment", "var(--down)");
+        case "CLOSED":
+            return meta(false, "closed", "Closed", "var(--down)");
+        default:
+            return meta(false, "unknown", "Unavailable", "var(--down)");
     }
-    // Real data is effectively OPERATING vs not; treat everything else as closed/down.
-    return { isOpen: false, label: "Closed", color: "var(--down)", bg: "rgba(128,148,179,0.14)" };
 }
 
 /** Big number shown on a card: the wait, or an em-dash when unavailable. */
@@ -128,6 +157,53 @@ function bestWindow(
     return { val: Math.round(chosen.score), time: chosen.time };
 }
 
+const pacificDayFormatter = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+});
+
+/** "YYYY-MM-DD" of `d` in Pacific time; built from parts so locale order can't matter. */
+function pacificDayKey(d: Date): string {
+    const parts = pacificDayFormatter.formatToParts(d);
+    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+    return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+/**
+ * The samples from the current Disneyland (Pacific) calendar day, oldest→newest.
+ * The "today" stat cards are computed from this rather than from the chart's
+ * range filter, so "Peak today" means today and a short range (e.g. last 30 min
+ * with a single sample) can't blank the whole detail view.
+ */
+export function pacificDayHistory(history: RideHistoryEntry[], now: Date = new Date()): RideHistoryEntry[] {
+    const today = pacificDayKey(now);
+    return (history ?? [])
+        .filter((h) => {
+            const t = new Date(h.snapshotTime);
+            return !isNaN(t.getTime()) && pacificDayKey(t) === today;
+        })
+        .sort((a, b) => new Date(a.snapshotTime).getTime() - new Date(b.snapshotTime).getTime());
+}
+
+/**
+ * The samples from the current park day, oldest→newest. Unlike the calendar-day
+ * `pacificDayHistory`, the park day runs 4 AM → 4 AM, so readings from just
+ * after midnight count toward the night they belong to — "Peak today … around
+ * 12:05 AM" on the following morning is last night's line, not today's.
+ */
+export function parkDayHistory(history: RideHistoryEntry[], now: Date = new Date()): RideHistoryEntry[] {
+    const { start } = parkDayOf(now);
+    const end = start + 24 * 60 * 60 * 1000;
+    return (history ?? [])
+        .filter((h) => {
+            const t = new Date(h.snapshotTime).getTime();
+            return !isNaN(t) && t >= start && t < end;
+        })
+        .sort((a, b) => new Date(a.snapshotTime).getTime() - new Date(b.snapshotTime).getTime());
+}
+
 export interface RideStats {
     hasData: boolean;
     current: number;
@@ -211,7 +287,7 @@ export function trendInfo(history: RideHistoryEntry[]): TrendInfo | null {
  * Builds a normalised sparkline path in a 120×34 viewBox from the most recent
  * history points of operating status. Returns "" when there isn't enough data.
  */
-export function sparkPath(history: RideHistoryEntry[], count = 12): string {
+export function sparkPath(history: RideHistoryEntry[]): string {
     const ptsAll = numericValues(history);
     if (ptsAll.length < 2) return "";
     const last = ptsAll[ptsAll.length - 1];

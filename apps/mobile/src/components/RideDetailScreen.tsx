@@ -13,7 +13,7 @@ import { client } from '../api';
 import { serifFamily, type Theme } from '../theme';
 import { useTheme } from '../ThemeContext';
 import { buildRideList } from '../ride-list';
-import { rideStats, statusMeta, waitColor } from '../wait-format';
+import { pacificDayHistory, rideStats, statusMeta, waitColor } from '../wait-format';
 import { calculateWaitTimeTrends } from '../trend-calculator';
 import { ForecastLineChart, TrendAreaChart, WaitTimeBarChart } from './charts';
 import { TimeFilterSelector, type TimeFilter } from './TimeFilterSelector';
@@ -118,7 +118,11 @@ export function RideDetailScreen({
     [data, rideId, range],
   );
   const trends = useMemo(() => calculateWaitTimeTrends(history), [history]);
-  const stats = useMemo(() => rideStats(history), [history]);
+  // Stat cards ("Today's average", "Peak today", ...) use today's samples, not
+  // the chart range, which only drives the charts below. Otherwise a short
+  // persisted range with <2 samples hid the whole view, range picker included.
+  const rideHistory = data?.groupedRidesHistory?.[rideId];
+  const stats = useMemo(() => rideStats(pacificDayHistory(rideHistory ?? [])), [rideHistory]);
 
   const live = data?.liveWaitTime?.find((l) => l.rideId === rideId);
   // Prefer our model's forward forecast (ride_prediction, served as

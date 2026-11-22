@@ -12,7 +12,8 @@ import (
 
 // RideDataHistoryRepository handles database operations for ride data history
 type RideDataHistoryRepository struct {
-	pool *pgxpool.Pool
+	pool     *pgxpool.Pool
+	ownsPool bool
 }
 
 // NewRideDataHistoryRepository creates a new repository instance
@@ -24,8 +25,16 @@ func NewRideDataHistoryRepository() (*RideDataHistoryRepository, error) {
 	}
 
 	return &RideDataHistoryRepository{
-		pool: pool,
+		pool:     pool,
+		ownsPool: true,
 	}, nil
+}
+
+// NewRideDataHistoryRepositoryWithPool reuses an existing pool (e.g. the
+// collector's process-wide pool) rather than opening a new one per request.
+// Close is a no-op for a borrowed pool — the owner closes it.
+func NewRideDataHistoryRepositoryWithPool(pool *pgxpool.Pool) *RideDataHistoryRepository {
+	return &RideDataHistoryRepository{pool: pool, ownsPool: false}
 }
 
 // Helper functions to check pointer equality for various types
@@ -411,9 +420,10 @@ func (r *RideDataHistoryRepository) Pool() *pgxpool.Pool {
 	return r.pool
 }
 
-// Close closes the database connection
+// Close closes the database connection if this repository owns it. A borrowed
+// pool (see NewRideDataHistoryRepositoryWithPool) is left for its owner to close.
 func (r *RideDataHistoryRepository) Close() error {
-	if r.pool != nil {
+	if r.pool != nil && r.ownsPool {
 		r.pool.Close()
 	}
 	return nil

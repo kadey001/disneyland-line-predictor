@@ -1,10 +1,10 @@
 "use client"
 
 import { useMemo } from "react"
-import { Bar, BarChart, XAxis, YAxis, CartesianGrid, Cell } from "recharts"
-import { ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
+import { Bar, BarChart, XAxis, YAxis, CartesianGrid, Cell, Tooltip } from "recharts"
+import { ChartConfig, ChartContainer } from "@/components/ui/chart"
 import type { RideHistoryEntry } from "@/lib/types"
-import { formatDateToChartAxis } from "@/lib/utils"
+import { formatParkTime } from "@/lib/pacific-time"
 import { waitColor } from "@/lib/wait-format"
 
 const chartConfig = {
@@ -15,17 +15,39 @@ interface WaitTimeChartProps {
     history: RideHistoryEntry[];
 }
 
-/** "Wait time through the day" — bars colored by wait level. */
+interface BarDatum {
+    snapshotTime: string;
+    /** null while the ride wasn't operating (the feed records those as 0). */
+    waitTime: number | null;
+    status?: string;
+}
+
+const STATUS_LABEL: Record<string, string> = {
+    DOWN: "Temporarily down",
+    CLOSED: "Closed",
+    REFURBISHMENT: "Refurbishment",
+};
+
+/** "Posted waits" — one bar per reading, colored by wait level. */
 export default function WaitTimeChart({ history }: WaitTimeChartProps) {
-    const data = useMemo(
-        () => (history ?? []).map((h) => ({ snapshotTime: h.snapshotTime, waitTime: h.waitTime })),
-        [history],
-    );
+    const { data, yMax, yTicks } = useMemo(() => {
+        const bars: BarDatum[] = (history ?? []).map((h) => ({
+            snapshotTime: h.snapshotTime,
+            waitTime: h.status === undefined || h.status === "OPERATING" ? h.waitTime : null,
+            status: h.status,
+        }));
+        const peak = bars.reduce((m, b) => Math.max(m, b.waitTime ?? 0), 0);
+        const step = peak <= 40 ? 10 : peak <= 90 ? 20 : peak <= 150 ? 30 : 60;
+        const max = Math.max(step * 2, Math.ceil((peak + 1) / step) * step);
+        const ticks: number[] = [];
+        for (let v = 0; v <= max; v += step) ticks.push(v);
+        return { data: bars, yMax: max, yTicks: ticks };
+    }, [history]);
 
     if (data.length === 0) return null;
 
     return (
-        <ChartContainer config={chartConfig} className="min-h-[220px] w-full aspect-[2.3/1]">
+        <ChartContainer config={chartConfig} className="min-h-[220px] w-full aspect-[2.6/1] max-h-[380px]">
             <BarChart accessibilityLayer data={data} margin={{ top: 8, right: 8, bottom: 4, left: -16 }}>
                 <CartesianGrid vertical={false} stroke="var(--grid)" />
                 <XAxis
@@ -35,32 +57,27 @@ export default function WaitTimeChart({ history }: WaitTimeChartProps) {
                     tickMargin={8}
                     minTickGap={28}
                     tick={{ fill: "var(--ink-3)", fontSize: 12 }}
-                    tickFormatter={(tick) => formatDateToChartAxis(new Date(tick))}
+                    tickFormatter={(tick) => formatParkTime(new Date(tick))}
                 />
-                <YAxis tickLine={false} axisLine={false} width={44} tick={{ fill: "var(--ink-3)", fontSize: 12 }} />
-                <Bar dataKey="waitTime" radius={[6, 6, 0, 0]} maxBarSize={26} isAnimationActive={false}>
+                <YAxis tickLine={false} axisLine={false} width={44} domain={[0, yMax]} ticks={yTicks} tick={{ fill: "var(--ink-3)", fontSize: 12 }} />
+                <Bar dataKey="waitTime" radius={[6, 6, 0, 0]} maxBarSize={26} minPointSize={3} isAnimationActive={false}>
                     {data.map((d, i) => (
                         <Cell key={i} fill={waitColor(d.waitTime)} />
                     ))}
                 </Bar>
-                <ChartTooltip
-                    cursor={false}
+                <Tooltip
+                    cursor={{ fill: "var(--card-3)" }}
+                    isAnimationActive={false}
                     content={({ active, payload }) => {
                         if (!active || !payload || !payload.length) return null;
-                        const d = payload[0].payload as { waitTime: number | null; snapshotTime: string };
+                        const d = payload[0].payload as BarDatum;
                         return (
-                            <ChartTooltipContent
-                                active={active}
-                                payload={payload}
-                                formatter={() => (
-                                    <div>
-                                        <div className="text-sm border-b pb-1 mb-1">
-                                            {d.waitTime !== null && d.waitTime !== undefined ? `${d.waitTime} min` : "Closed"}
-                                        </div>
-                                        <span className="text-xs opacity-80">{formatDateToChartAxis(new Date(d.snapshotTime))}</span>
-                                    </div>
-                                )}
-                            />
+                            <div style={{ padding: "8px 11px", borderRadius: 12, background: "var(--popover)", border: "1px solid var(--line)", boxShadow: "var(--shadow)", fontSize: 12.5, color: "var(--ink)" }}>
+                                <div style={{ fontWeight: 800, fontSize: 14 }}>
+                                    {d.waitTime !== null ? `${d.waitTime} min` : STATUS_LABEL[d.status ?? ""] ?? "No wait posted"}
+                                </div>
+                                <div style={{ color: "var(--ink-3)" }}>{formatParkTime(new Date(d.snapshotTime))}</div>
+                            </div>
                         );
                     }}
                 />

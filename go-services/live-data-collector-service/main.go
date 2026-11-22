@@ -70,5 +70,6 @@ func main() {
 	if err := server.ListenAndServe(); err != http.ErrServerClosed {
 		logger.Fatal(err)
 	}
+	closePool()
 	logger.Infof("Server stopped properly")
 }

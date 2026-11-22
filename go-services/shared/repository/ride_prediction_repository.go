@@ -18,6 +18,13 @@ type RidePredictionRepository struct {
 	ownsPool bool
 }
 
+// PredictionMaxAge bounds how old a served prediction row may be. The batch job
+// runs every ~15 min and each target time is re-predicted by every run until it
+// is under 30 min away, so in healthy operation every live point is <~30 min
+// old. Anything older means the job has stopped: those rows are anchored on a
+// posted wait from hours ago and must not be shown as a forecast.
+const PredictionMaxAge = 60 * time.Minute
+
 // NewRidePredictionRepositoryWithPool reuses an existing pool (shared with the
 // wait-times-api's history repository) rather than opening a second one against
 // the shared-core Cloud SQL instance. Close is a no-op for a borrowed pool.
@@ -29,17 +36,19 @@ func NewRidePredictionRepositoryWithPool(pool *pgxpool.Pool) *RidePredictionRepo
 // for each (ride_id, target_time) still in the future, the most recently
 // computed row (ties broken toward the shortest horizon, which is the most
 // accurate). DISTINCT ON collapses the multiple runs/horizons that can target
-// the same time into one clean curve point. Ordered by ride then time.
+// the same time into one clean curve point. Rows older than PredictionMaxAge
+// are excluded so a stalled job degrades to "no forecast", not a stale one.
+// Ordered by ride then time.
 func (r *RidePredictionRepository) GetUpcomingPredictions(ctx context.Context, now time.Time) ([]models.RidePredictionRecord, error) {
 	const query = `
 		SELECT DISTINCT ON (ride_id, target_time)
 		       ride_id, target_time, horizon_min, predicted_wait, lower_wait,
 		       upper_wait, inflated_flag, drop_soon_score, model_version, computed_at
 		FROM ride_prediction
-		WHERE target_time > $1
+		WHERE target_time > $1 AND computed_at > $2
 		ORDER BY ride_id, target_time, computed_at DESC, horizon_min ASC`
 
-	return r.queryPredictions(ctx, query, now.UTC())
+	return r.queryPredictions(ctx, query, now.UTC(), now.UTC().Add(-PredictionMaxAge))
 }
 
 // GetUpcomingPredictionsForRide is the single-ride variant.
@@ -49,10 +58,10 @@ func (r *RidePredictionRepository) GetUpcomingPredictionsForRide(ctx context.Con
 		       ride_id, target_time, horizon_min, predicted_wait, lower_wait,
 		       upper_wait, inflated_flag, drop_soon_score, model_version, computed_at
 		FROM ride_prediction
-		WHERE target_time > $1 AND ride_id = $2
+		WHERE target_time > $1 AND computed_at > $2 AND ride_id = $3
 		ORDER BY ride_id, target_time, computed_at DESC, horizon_min ASC`
 
-	return r.queryPredictions(ctx, query, now.UTC(), rideID)
+	return r.queryPredictions(ctx, query, now.UTC(), now.UTC().Add(-PredictionMaxAge), rideID)
 }
 
 func (r *RidePredictionRepository) queryPredictions(ctx context.Context, query string, args ...interface{}) ([]models.RidePredictionRecord, error) {

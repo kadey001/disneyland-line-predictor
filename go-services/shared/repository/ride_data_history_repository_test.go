@@ -22,6 +22,7 @@ func TestRideDataHistoryRepository_Integration(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
+	testcontainers.SkipIfProviderIsNotHealthy(t)
 
 	ctx := context.Background()
 

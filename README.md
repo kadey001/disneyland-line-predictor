@@ -1,98 +1,128 @@
-# Disneyland Line Predictor
+# Disneyland Line Predictor — "Line Magic"
 
-A full-stack application for predicting and monitoring Disneyland wait times, featuring a Next.js frontend and Go microservice backend with PostgreSQL database.
+Live wait times for Disneyland Park and Disney California Adventure, with the
+context that makes a number useful: what's **usual** for that ride at this hour,
+and where the line is **heading** over the next few hours.
+
+The web UI is branded **Line Magic**, a fictional park, on top of the real data.
+
+## What it does
+
+- **Live waits** for every tracked attraction, refreshed every minute, with an
+  explicit "data delayed" state when the feed falls behind — an old snapshot is
+  never shown as live.
+- **Is that normal?** Each wait is compared with that ride's usual wait for the
+  same half-hour and kind of day (Mon–Thu vs Fri–Sun) over the last four weeks:
+  "15 min under usual".
+- **What's ahead.** A forecast for the next four hours with a likely range, and
+  one plain answer — *go now*, *better later (around 8:30 PM)*, or *no better
+  window ahead*.
+- **A usual day.** Per-ride quietest and busiest times and operating window,
+  for planning before you arrive — shown even while the ride is closed.
+- **Statuses that mean something**: open, temporarily down, closed,
+  refurbishment.
+- **Saved rides**, search, park / open-now filters and four sort orders, all
+  kept in the URL so they survive a back-navigation and can be shared.
+- Day and night themes, visible keyboard focus throughout, responsive down to
+  phone widths.
 
 ## Architecture
 
-- **Frontend**: Next.js 15 with TypeScript, React 19, Tailwind CSS, and shadcn/ui
-- **Backend**: Two Go microservices (live-data-collector-service, wait-times-api)
-- **Database**: PostgreSQL with Prisma ORM
-- **Deployment**: Docker Compose for development, Google Cloud for production
+| Part | Stack | Where |
+|---|---|---|
+| Web app | Next.js 15 (App Router), React 19, TypeScript, Tailwind 4, Recharts | `src/` |
+| Mobile app | Expo / React Native | `apps/mobile/` |
+| Shared types + sensing | TypeScript | `packages/shared/` |
+| Collector + API | Go (two Cloud Run services) | `go-services/` |
+| Prediction model | Python, LightGBM | `ml/` |
+| Database | PostgreSQL (Prisma migrations) | `prisma/` |
 
-## Quick Start
+The web app never talks to the database. It reads the Go **wait-times API**
+through two small server routes that add caching, validation and rate limiting:
 
-### Prerequisites
-- Node.js 18+
-- Docker & Docker Compose
-- Go 1.21+ (optional, for local development)
+| Route | Purpose |
+|---|---|
+| `GET /api/ride-wait-times[?ride_id=…][&window_hours=…]` | Live waits + recent history (60 s server cache) |
+| `GET /api/typical[?ride_id=…]` | Usual-wait profiles built from four weeks of history (6 h server cache) |
+| `GET /api/health` | Environment / dependency status |
 
-### Setup
+### Forecasts
+
+The detail page prefers the trained model's forecast (`groupedPredictions`,
+written by the `ml/` batch job). When that isn't being served, it falls back to
+a **pattern forecast** (`src/lib/typical.ts`): the ride's usual curve, anchored
+on the live wait, with today's offset fading over about three hours.
+
+Nothing forecasts in the UI unless it beats persistence ("the posted wait stays
+what it is") out of sample. The pattern forecast's walk-forward backtest:
+
 ```bash
-# Clone and setup
-git clone https://github.com/kadey001/disneyland-line-predictor.git
-cd disneyland-line-predictor
-
-# Install dependencies and start all services
-npm run setup
+npm run backtest:usual
 ```
 
-This starts the Next.js app (port 3000), Go services (ports 8080/8081), and PostgreSQL database.
+Last run (17 rides, 21 test days, 28-day profiles): a wash at +30 min, then
+**+5 % at 1 h, +13 % at 2 h, +19 % at 4 h** over persistence, with the 50 % band
+covering 43–48 % of outcomes. The script exits non-zero if any horizon ≥ 60 min
+stops beating persistence. See `docs/prediction-methods-explainer.md` for the
+model itself.
 
-## Available Scripts
+## Quick start (web)
 
-### Development
-- `npm run dev` - Start Next.js development server
-- `npm run build` - Build for production
-- `npm run start` - Start production server
+Requires Node.js 20+.
 
-### Database
-- `npm run prisma:migrate` - Run database migrations
-- `npm run prisma:studio` - Open database browser (port 5555)
-- `npm run prisma:generate` - Generate Prisma client
+```bash
+npm install
+npm run dev        # http://localhost:3000
+```
 
-### Docker
-- `npm run docker:up` - Start all services
-- `npm run docker:down` - Stop all services
-- `npm run docker:logs` - View service logs
+No `.env` is needed: the app defaults to the deployed wait-times API. To point
+it elsewhere, create `.env.local`:
 
-### Setup
-- `npm run setup` - Complete setup (deps, client, Docker, migrations)
-
-## API Endpoints
-
-### Wait Times API (Port 8080)
-- `GET /wait-times` - Current and historical wait time data
-- `GET /health` - Health check
-
-### Live Data Collector (Port 8081)
-- `POST /collect` - Trigger data collection
-- `GET /health` - Health check
-
-## Environment Variables
-
-Create `.env.local`:
 ```env
-DATABASE_URL="postgresql://postgres:password@localhost:5432/disneyland?sslmode=disable"
-
-# Supabase Configuration (for real-time updates)
-NEXT_PUBLIC_SUPABASE_URL="https://your-project.supabase.co"
-NEXT_PUBLIC_SUPABASE_ANON_KEY="your-anon-key-here"
+WAIT_TIMES_API_URL="http://localhost:8080"
+# Origins allowed to call /api/* cross-origin (the app itself is same-origin).
+ALLOWED_ORIGINS="http://localhost:3000"
 ```
 
-### Supabase Setup for Real-time Updates
+### Full stack (Go services + PostgreSQL)
 
-1. Create a Supabase project at [supabase.com](https://supabase.com)
-2. Get your project URL and anon key from the project settings
-3. Enable real-time for the `ride_data_history` table in your Supabase dashboard
-4. Add the environment variables above to your `.env.local` file
+Requires Docker, and Go 1.23+ for working on the services directly.
 
-The app will automatically use real-time subscriptions when Supabase is configured, falling back to polling if not available.
+```bash
+npm run setup      # install, prisma generate, docker compose up, migrate
+```
 
-## Database Schema
+This starts the Next.js app (3000), the wait-times API (8080), the live-data
+collector (8081) and PostgreSQL. `DATABASE_URL` is needed only for these.
 
-### Key Tables
-- **RideWaitTimeSnapshot**: Live wait time snapshots
-- **RideDataHistory**: Historical ride data with forecasts
+## Scripts
+
+| Command | What it does |
+|---|---|
+| `npm run dev` / `build` / `start` | Next.js dev server / production build / serve |
+| `npm test` | Vitest: web (`src/`) and `packages/shared` suites |
+| `npm run lint` | ESLint |
+| `npm run backtest:usual` | Walk-forward backtest of the pattern forecast |
+| `npm run prisma:migrate` / `prisma:studio` | Database migrations / browser |
+| `npm run docker:up` / `docker:down` / `docker:logs` | Local service stack |
+
+Go services: `cd go-services && go test ./...`. Mobile: see `apps/mobile/README.md`.
+
+## Upstream API
+
+| Service | Endpoint | Purpose |
+|---|---|---|
+| wait-times-api (8080) | `GET /wait-times` | Live waits, atlas, history, predictions |
+| | `GET /health` | Health check |
+| live-data-collector (8081) | `POST /collect` | Trigger a collection run |
+| | `GET /health` | Health check |
 
 ## Deployment
 
-- **Development**: Docker Compose
-- **Production**: Google Cloud Run (Go services), Vercel (Next.js frontend), Cloud SQL (PostgreSQL)
+- **Web**: Vercel (or the standalone Docker image, `Dockerfile.production`)
+- **Go services**: Google Cloud Run
+- **Database**: Cloud SQL (PostgreSQL)
 
-## Features
+## Docs
 
-- Real-time wait time monitoring
-- Interactive charts and trend analysis
-- Historical data storage
-- Responsive dashboard
-- Microservice architecture
+Design notes, the prediction explainer, and the roadmap live in `docs/`.

@@ -1,9 +1,8 @@
 'use client'
 
 import { useEffect } from 'react'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { AlertTriangle, RefreshCw } from 'lucide-react'
+import Link from 'next/link'
+import { Notice } from '@/components/bits'
 
 export default function Error({
     error,
@@ -13,38 +12,25 @@ export default function Error({
     reset: () => void
 }) {
     useEffect(() => {
-        // Log the error to an error reporting service
-        console.error('Global error:', error)
+        console.error('Unhandled page error:', error)
     }, [error])
 
     return (
-        <div className="min-h-screen flex items-center justify-center p-4">
-            <Card className="w-full max-w-md">
-                <CardHeader className="text-center">
-                    <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-destructive/10">
-                        <AlertTriangle className="h-6 w-6 text-destructive" />
-                    </div>
-                    <CardTitle className="text-xl">Something went wrong!</CardTitle>
-                    <CardDescription>
-                        We apologize for the inconvenience. An unexpected error has occurred.
-                    </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    {process.env.NODE_ENV === 'development' && (
-                        <div className="rounded-md bg-muted p-3">
-                            <p className="text-xs text-muted-foreground font-mono">
-                                {error.message}
-                            </p>
-                        </div>
-                    )}
-                    <div className="flex flex-col gap-2">
-                        <Button onClick={reset} className="w-full">
-                            <RefreshCw className="mr-2 h-4 w-4" />
-                            Try again
-                        </Button>
-                    </div>
-                </CardContent>
-            </Card>
-        </div>
+        <section style={{ width: 'min(720px,100%)', margin: '0 auto', padding: 'clamp(40px,10vh,110px) clamp(16px,3vw,30px)' }}>
+            <Notice
+                title="Something went wrong"
+                action={
+                    <>
+                        <button type="button" className="lm-btn lm-btn-gold" onClick={reset}>Try again</button>
+                        <Link href="/" className="lm-btn">Go home</Link>
+                    </>
+                }
+            >
+                An unexpected error interrupted this page. Trying again usually clears it.
+                {process.env.NODE_ENV === 'development' && (
+                    <pre style={{ marginTop: 14, padding: 12, borderRadius: 12, background: 'var(--card-2)', fontSize: 12, textAlign: 'left', whiteSpace: 'pre-wrap', color: 'var(--ink-3)' }}>{error.message}</pre>
+                )}
+            </Notice>
+        </section>
     )
 }

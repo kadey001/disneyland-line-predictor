@@ -1,20 +1,8 @@
 import { Suspense } from "react";
-import DisneyLoader from "@/components/disney-loader";
-import type { Metadata } from "next";
+import { GridSkeleton } from "@/components/skeletons";
 
-export const metadata: Metadata = {
-    title: "Line Magic — Wait Times",
-    description: "Live ride wait times, hourly trends, and the shortest lines right now.",
-};
-
-export default function WaitTimesLayout({
-    children,
-}: Readonly<{
-    children: React.ReactNode;
-}>) {
-    return (
-        <Suspense fallback={<DisneyLoader />}>
-            {children}
-        </Suspense>
-    );
+export default function WaitTimesLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+    // The grid reads its filters from the URL (useSearchParams), which needs a
+    // Suspense boundary above it.
+    return <Suspense fallback={<GridSkeleton />}>{children}</Suspense>;
 }

@@ -311,3 +311,23 @@ func TestRideHistoryEntryJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestClampWindowHours(t *testing.T) {
+	cases := []struct {
+		rideID string
+		in     int
+		want   int
+	}{
+		{"", 0, 0},
+		{"", 4, 4},
+		{"", 200000, MaxWindowHoursAllRides},
+		{"ride-1", 200000, MaxWindowHoursOneRide},
+		{"ride-1", 24 * 30, 24 * 30},
+		{"", -5, -5},
+	}
+	for _, c := range cases {
+		if got := clampWindowHours(c.rideID, c.in); got != c.want {
+			t.Errorf("clampWindowHours(%q, %d) = %d, want %d", c.rideID, c.in, got, c.want)
+		}
+	}
+}

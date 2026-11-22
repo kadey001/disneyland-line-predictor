@@ -2,101 +2,113 @@
 
 import Link from "next/link";
 import type { RideVM } from "@/lib/ride-list";
-import { statusMeta, waitColor, waitLabel, sparkPath, trendInfo, measuredMeta } from "@/lib/wait-format";
+import type { UsualVerdict } from "@/lib/typical";
+import { formatParkTime } from "@/lib/pacific-time";
+import { statusMeta, waitColor, sparkPath, trendInfo, measuredMeta, isOperating } from "@/lib/wait-format";
+import { HeartIcon, ParkTag, StatusPill, TrendLine, UsualBadge } from "@/components/bits";
 
 interface RideCardProps {
     ride: RideVM;
     isFav: boolean;
     onToggleFav: (id: string) => void;
+    /** Live wait vs the usual for this hour; null when unknown. */
+    verdict?: UsualVerdict | null;
 }
 
-export default function RideCard({ ride, isFav, onToggleFav }: RideCardProps) {
-    const status = statusMeta(ride.status, ride.waitTime);
-    const showWait = status.isOpen && ride.waitTime !== null;
-    const color = waitColor(showWait ? ride.waitTime : null);
-    const spark = showWait ? sparkPath(ride.history) : "";
-    const trend = showWait ? trendInfo(ride.history) : null;
-    const measured = measuredMeta(ride.waitTime, ride.measuredWait);
+export default function RideCard({ ride, isFav, onToggleFav, verdict = null }: RideCardProps) {
+    const status = statusMeta(ride.status, ride.waitTime, { stale: ride.isStale });
+    // A stale reading is still shown (dimmed, with its time) rather than hidden.
+    const hasWait = isOperating(ride.status) && ride.waitTime !== null;
+    const live = hasWait && !ride.isStale;
+    const color = live ? waitColor(ride.waitTime) : "var(--down)";
+    const spark = live ? sparkPath(ride.history) : "";
+    const trend = live ? trendInfo(ride.history) : null;
+    const measured = live ? measuredMeta(ride.waitTime, ride.measuredWait) : null;
+    const showVerdict = live && verdict && verdict.kind !== "typical";
+    const showTrend = trend && trend.dir !== "flat";
 
-    const handleFav = (e: React.MouseEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-        onToggleFav(ride.id);
-    };
+    const waitText = hasWait ? `${ride.waitTime} minute wait` : status.label;
 
     return (
-        <Link
-            href={`/wait-times/${ride.id}`}
-            className="anim-rise transition-transform duration-300 hover:-translate-y-1"
-            style={{ position: "relative", display: "flex", flexDirection: "column", gap: 15, padding: 18, borderRadius: 20, textDecoration: "none", background: "var(--card)", border: "1px solid var(--line)", boxShadow: "var(--shadow)", backdropFilter: "blur(15px)", overflow: "hidden" }}
+        <article
+            className="lm-panel lm-lift anim-rise"
+            style={{ position: "relative", display: "flex", flexDirection: "column", gap: 14, padding: 18, borderRadius: 20, overflow: "hidden" }}
         >
-            <span style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 3, background: ride.hue }} />
+            <span aria-hidden="true" style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 3, background: ride.hue }} />
 
             <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10 }}>
-                <div style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 12, fontWeight: 700, color: "var(--ink-2)", padding: "5px 10px", borderRadius: 999, background: "var(--card-2)", border: "1px solid var(--line-2)" }}>
-                    <span style={{ width: 8, height: 8, borderRadius: "50%", background: ride.hue, flex: "none" }} />
-                    {ride.parkLabel}
-                </div>
+                <ParkTag label={ride.parkLabel} hue={ride.hue} />
                 <button
                     type="button"
-                    onClick={handleFav}
-                    aria-label={isFav ? "Remove favorite" : "Save favorite"}
+                    onClick={() => onToggleFav(ride.id)}
+                    aria-label={isFav ? `Remove ${ride.name} from saved rides` : `Save ${ride.name}`}
                     aria-pressed={isFav}
-                    className="transition-transform duration-200 hover:scale-110"
-                    style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 34, height: 34, borderRadius: "50%", border: "1px solid var(--line-2)", background: "var(--card-2)", cursor: "pointer", flex: "none" }}
+                    className="lm-icon-btn"
+                    style={{ position: "relative", zIndex: 1, width: 36, height: 36, color: "var(--ink-3)" }}
                 >
-                    {isFav ? (
-                        <svg viewBox="0 0 24 24" width="16" height="16" style={{ fill: "var(--gold)", stroke: "var(--gold)", strokeWidth: 1.5 }}>
-                            <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 1 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8Z" />
-                        </svg>
-                    ) : (
-                        <svg viewBox="0 0 24 24" width="16" height="16" style={{ fill: "none", stroke: "var(--ink-3)", strokeWidth: 2 }}>
-                            <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 1 0-7.8 7.8l1.1 1L12 21l7.7-7.6 1.1-1a5.5 5.5 0 0 0 0-7.8Z" />
-                        </svg>
-                    )}
+                    <HeartIcon filled={isFav} />
                 </button>
             </div>
 
-            <div>
-                <h3 className="font-serif" style={{ fontWeight: 700, fontSize: 23, lineHeight: 1.08, margin: 0, color: "var(--ink)" }}>{ride.name}</h3>
-            </div>
+            <h3 className="font-serif" style={{ fontWeight: 700, fontSize: 23, lineHeight: 1.08, margin: 0, color: "var(--ink)" }}>
+                <Link href={`/wait-times/${ride.id}`} className="lm-stretch" aria-label={`${ride.name}, ${waitText}`}>
+                    {ride.name}
+                </Link>
+            </h3>
 
             <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 10, marginTop: "auto" }}>
-                <div style={{ display: "flex", alignItems: "baseline", gap: 4 }}>
-                    <span style={{ fontWeight: 800, fontSize: 38, lineHeight: 1, color, fontVariantNumeric: "tabular-nums" }}>
-                        {waitLabel(ride.status, ride.waitTime)}
-                    </span>
-                    {showWait && <span style={{ fontSize: 13, color: "var(--ink-3)", fontWeight: 600 }}>min</span>}
+                <div>
+                    <div style={{ display: "flex", alignItems: "baseline", gap: 4, opacity: ride.isStale ? 0.55 : 1 }}>
+                        <span style={{ fontWeight: 800, fontSize: 38, lineHeight: 1, color, fontVariantNumeric: "tabular-nums" }}>
+                            {hasWait ? ride.waitTime : "—"}
+                        </span>
+                        {hasWait && <span style={{ fontSize: 13, color: "var(--ink-3)", fontWeight: 600 }}>min</span>}
+                    </div>
+                    {ride.isStale && ride.lastUpdated && (
+                        <div style={{ fontSize: 12, color: "var(--ink-3)", marginTop: 5 }}>as of {formatParkTime(new Date(ride.lastUpdated))}</div>
+                    )}
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 7 }}>
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, padding: "4px 10px", borderRadius: 999, color: status.color, background: status.bg }}>
-                        <span style={{ width: 6, height: 6, borderRadius: "50%", background: status.color }} />
-                        {status.label}
-                    </span>
+                    <StatusPill status={status} />
                     {spark && (
-                        <svg viewBox="0 0 120 34" width="96" height="28" preserveAspectRatio="none" style={{ display: "block" }}>
+                        <svg viewBox="0 0 120 34" width="96" height="28" preserveAspectRatio="none" aria-hidden="true" style={{ display: "block" }}>
                             <path d={spark} style={{ fill: "none", stroke: color, strokeWidth: 2.4, strokeLinecap: "round", strokeLinejoin: "round", opacity: 0.9 }} />
                         </svg>
                     )}
                 </div>
             </div>
 
-            {trend && (
-                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, color: trend.color, borderTop: "1px solid var(--line-2)", paddingTop: 11 }}>
-                    <svg viewBox="0 0 24 24" width="13" height="13" style={{ transform: `rotate(${trend.rot}deg)`, flex: "none" }}>
-                        <path d="M12 4 L19 14 L13.5 14 L13.5 20 L10.5 20 L10.5 14 L5 14 Z" style={{ fill: trend.color }} />
-                    </svg>
-                    {trend.label}
+            {(showVerdict || showTrend) && (
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 14px", borderTop: "1px solid var(--line-2)", paddingTop: 11 }}>
+                    {showVerdict && <UsualBadge verdict={verdict} />}
+                    {showTrend && <TrendLine trend={trend} />}
                 </div>
             )}
 
             {measured && (
                 <div style={{ display: "flex", alignItems: "center", gap: 9, fontSize: 12.5, borderTop: "1px solid var(--line-2)", paddingTop: 11 }}>
                     <span style={{ fontWeight: 700, color: "var(--ink-2)", fontVariantNumeric: "tabular-nums" }}>Actual {measured.value}m</span>
-                    <span style={{ width: 3, height: 3, borderRadius: "50%", background: "var(--ink-3)", flex: "none" }} />
+                    <span aria-hidden="true" style={{ width: 3, height: 3, borderRadius: "50%", background: "var(--ink-3)", flex: "none" }} />
                     <span style={{ fontWeight: 600, color: measured.color }}>{measured.label}</span>
                 </div>
             )}
-        </Link>
+        </article>
+    );
+}
+
+/** Placeholder with the same footprint as a RideCard, for loading states. */
+export function RideCardSkeleton() {
+    return (
+        <div className="lm-panel" aria-hidden="true" style={{ display: "flex", flexDirection: "column", gap: 14, padding: 18, borderRadius: 20, minHeight: 176 }}>
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <div className="lm-skeleton" style={{ width: 96, height: 26, borderRadius: 999 }} />
+                <div className="lm-skeleton" style={{ width: 36, height: 36, borderRadius: "50%" }} />
+            </div>
+            <div className="lm-skeleton" style={{ width: "72%", height: 24 }} />
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", marginTop: "auto" }}>
+                <div className="lm-skeleton" style={{ width: 70, height: 38 }} />
+                <div className="lm-skeleton" style={{ width: 64, height: 24, borderRadius: 999 }} />
+            </div>
+        </div>
     );
 }

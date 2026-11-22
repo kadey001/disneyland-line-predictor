@@ -1,14 +1,16 @@
-import { useCallback } from "react";
-import { useLocalStorage } from "./use-local-storage";
+import { useCallback, useMemo } from "react";
+import { useLocalValue } from "@/lib/local-store";
 
 export type FavoritesMap = Record<string, true>;
 
+const EMPTY: FavoritesMap = {};
+
 /**
- * Persists the set of favorited ride ids in localStorage. Backed by
- * useLocalStorage so it shares the same SSR-safe hydration behaviour.
+ * The set of saved ride ids, persisted in localStorage and shared live between
+ * every component (and browser tab) that reads it.
  */
 export function useFavorites() {
-    const [favs, setFavs, isHydrated] = useLocalStorage<FavoritesMap>("lineMagic.favs", {});
+    const [favs, setFavs] = useLocalValue<FavoritesMap>("lineMagic.favs", EMPTY);
 
     const isFav = useCallback((rideId: string) => !!favs[rideId], [favs]);
 
@@ -21,5 +23,7 @@ export function useFavorites() {
         });
     }, [setFavs]);
 
-    return { favs, isFav, toggleFav, isHydrated };
+    const count = useMemo(() => Object.keys(favs).length, [favs]);
+
+    return { favs, isFav, toggleFav, count };
 }

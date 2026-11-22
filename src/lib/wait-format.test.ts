@@ -3,6 +3,7 @@ import type { RideHistoryEntry } from "./types";
 import { formatDateToChartAxis } from "./utils";
 import {
     measuredMeta,
+    pacificDayHistory,
     rideStats,
     sparkPath,
     statusMeta,
@@ -54,12 +55,27 @@ describe("statusMeta", () => {
         expect(m.label).toBe("Open");
     });
 
-    it("anything else is closed", () => {
-        for (const s of ["DOWN", "CLOSED", "REFURBISHMENT", null, undefined]) {
-            const m = statusMeta(s, 25);
+    it("gives each non-operating status its own label, never open", () => {
+        const cases: [string | null | undefined, string, string][] = [
+            ["DOWN", "down", "Temporarily down"],
+            ["CLOSED", "closed", "Closed"],
+            ["REFURBISHMENT", "refurb", "Refurbishment"],
+            [null, "unknown", "Unavailable"],
+            [undefined, "unknown", "Unavailable"],
+        ];
+        for (const [status, kind, label] of cases) {
+            const m = statusMeta(status, 25);
             expect(m.isOpen).toBe(false);
-            expect(m.label).toBe("Closed");
+            expect(m.kind).toBe(kind);
+            expect(m.label).toBe(label);
         }
+    });
+
+    it("a stale reading is 'delayed' whatever the feed last said", () => {
+        const m = statusMeta("OPERATING", 25, { stale: true });
+        expect(m.isOpen).toBe(false);
+        expect(m.kind).toBe("delayed");
+        expect(m.label).toBe("Data delayed");
     });
 });
 
@@ -258,5 +274,29 @@ describe("sparkPath", () => {
     it("drops closed samples before building the path", () => {
         const d = sparkPath([h(0, 10), h(10, 0, "DOWN"), h(20, 15), h(30, 25)]);
         expect(d.match(/L/g)).toHaveLength(2);
+    });
+});
+
+describe("pacificDayHistory", () => {
+    // T0 is 10:00 AM Pacific on 2026-07-15 (17:00 UTC).
+    it("keeps only samples from the current Pacific day, sorted oldest first", () => {
+        const now = new Date(T0 + 60 * 60 * 1000); // 11:00 AM PT
+        const out = pacificDayHistory([h(30, 25), h(-24 * 60, 50), h(0, 20)], now);
+        expect(out.map((e) => e.waitTime)).toEqual([20, 25]);
+    });
+
+    it("uses the Pacific date, not the UTC date", () => {
+        // 11:30 PM PT on Jul 15 is already Jul 16 in UTC; it still belongs to
+        // Jul 15's park day, and 12:30 AM PT on Jul 16 does not.
+        const now = new Date(T0 + 13.5 * 60 * 60 * 1000); // 11:30 PM PT Jul 15
+        const lateSameDay = h(13 * 60, 40); // 11:00 PM PT Jul 15 (06:00 UTC Jul 16)
+        const nextDay = h(14.5 * 60, 10); // 12:30 AM PT Jul 16
+        expect(pacificDayHistory([lateSameDay, nextDay], now)).toEqual([lateSameDay]);
+    });
+
+    it("drops unparseable timestamps and tolerates empty input", () => {
+        const now = new Date(T0);
+        expect(pacificDayHistory([{ waitTime: 5, snapshotTime: "not-a-date" }], now)).toEqual([]);
+        expect(pacificDayHistory([], now)).toEqual([]);
     });
 });

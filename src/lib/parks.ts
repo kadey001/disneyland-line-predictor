@@ -9,13 +9,15 @@ export interface ParkMeta {
     name: string;
     /** Short label for filter chips. */
     label: string;
+    /** URL-safe key used in the ?park= filter. */
+    slug: string;
     /** Accent hue used for the card stripe / filter dot. */
     hue: string;
 }
 
 export const PARKS: ParkMeta[] = [
-    { name: "Disneyland Park", label: "Disneyland", hue: "#c79cff" },
-    { name: "Disney California Adventure Park", label: "California Adventure", hue: "#6cc6ee" },
+    { name: "Disneyland Park", label: "Disneyland", slug: "disneyland", hue: "#c79cff" },
+    { name: "Disney California Adventure Park", label: "California Adventure", slug: "dca", hue: "#6cc6ee" },
 ];
 
 const PARK_BY_NAME = new Map(PARKS.map((p) => [p.name, p]));

@@ -70,6 +70,18 @@ func buildPredictions(preds []models.RidePredictionRecord, tracked map[string]bo
 	return grouped
 }
 
+// clampWindowHours bounds the caller-supplied window_hours (see the Max*
+// constants). Non-positive values pass through: they mean "use the default".
+func clampWindowHours(rideID string, windowHours int) int {
+	if rideID == "" && windowHours > MaxWindowHoursAllRides {
+		return MaxWindowHoursAllRides
+	}
+	if windowHours > MaxWindowHoursOneRide {
+		return MaxWindowHoursOneRide
+	}
+	return windowHours
+}
+
 // waitTimesHandler handles the /wait-times endpoint
 func waitTimesHandler(repo *repository.RideDataHistoryRepository, rollupRepo *repository.MeasuredWaitRollupRepository, predictionRepo *repository.RidePredictionRepository) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -116,6 +128,8 @@ func waitTimesHandler(repo *repository.RideDataHistoryRepository, rollupRepo *re
 		// 1. If window_hours is provided, use it.
 		// 2. If ride_id is provided, default to 24 hours (full detail for one ride).
 		// 3. If no ride_id and no window_hours, default to 4 hours (small payload for overview).
+		windowHours = clampWindowHours(rideID, windowHours)
+
 		var historyWindow time.Duration
 		if windowHours > 0 {
 			historyWindow = time.Duration(windowHours) * time.Hour

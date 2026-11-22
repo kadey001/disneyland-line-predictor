@@ -49,7 +49,9 @@
 
 /* DAY palette (default :root, no .dark class) */
 :root {
+  color-scheme: light;
   --radius: 0.75rem;
+  --on-gold: #1a1330;
 
   --sky-1: #a9daff;
   --sky-2: #8bc6f2;
@@ -100,6 +102,7 @@
 
 /* NIGHT palette (default theme, applied via .dark class) */
 .dark {
+  color-scheme: dark;
   --sky-1: #13112e;
   --sky-2: #241a52;
   --sky-3: #3f2168;
@@ -174,12 +177,258 @@
   }
 
   ::selection {
-    background: rgba(236, 199, 100, 0.32);
-    color: #fff;
+    background: var(--glow);
+    color: var(--ink);
+  }
+
+  /* One visible, on-brand focus ring for every keyboard-reachable control. */
+  :focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 3px;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
   }
 
   input::placeholder {
     color: var(--ink-3);
+  }
+}
+
+@layer components {
+  /* Frosted surface shared by every card and panel. */
+  .lm-panel {
+    border-radius: 22px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+  }
+
+  .lm-lift {
+    transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+  }
+  .lm-lift:hover {
+    transform: translateY(-3px);
+    border-color: color-mix(in srgb, var(--gold) 55%, transparent);
+  }
+
+  /* Whole-card link: the title link's hit area stretches over its card, so the
+     card is one click target without nesting other controls inside an <a>. */
+  .lm-stretch {
+    color: inherit;
+    text-decoration: none;
+  }
+  .lm-stretch::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+  }
+  .lm-stretch:focus-visible {
+    outline: none;
+  }
+  .lm-stretch:focus-visible::after {
+    outline: 2px solid var(--gold);
+    outline-offset: -2px;
+  }
+
+  /* Skip link: off-screen until focused. */
+  .lm-skip {
+    position: absolute;
+    left: 12px;
+    top: -60px;
+    z-index: 60;
+    padding: 10px 16px;
+    border-radius: 999px;
+    font-weight: 800;
+    font-size: 14px;
+    color: var(--on-gold);
+    background: linear-gradient(180deg, var(--gold-2), var(--gold));
+    text-decoration: none;
+    transition: top 0.15s ease;
+  }
+  .lm-skip:focus {
+    top: 10px;
+  }
+
+  /* Segmented control (sort order, chart range). */
+  .lm-seg-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 14px;
+    background: var(--card-2);
+    border: 1px solid var(--line-2);
+  }
+  .lm-seg {
+    border: none;
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 13.5px;
+    padding: 8px 13px;
+    min-height: 40px;
+    border-radius: 10px;
+    color: var(--ink-2);
+    background: transparent;
+    white-space: nowrap;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .lm-seg:hover {
+    color: var(--ink);
+    background: var(--card-3);
+  }
+  .lm-seg[aria-pressed="true"],
+  .lm-seg[aria-current="page"] {
+    color: var(--on-gold);
+    background: linear-gradient(180deg, var(--gold-2), var(--gold));
+  }
+
+  /* Filter chips. */
+  .lm-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 13.5px;
+    padding: 8px 15px;
+    min-height: 40px;
+    border-radius: 999px;
+    color: var(--ink-2);
+    background: var(--card-2);
+    border: 1px solid var(--line-2);
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+  .lm-chip:hover {
+    color: var(--ink);
+    border-color: var(--line);
+  }
+  .lm-chip[aria-pressed="true"] {
+    color: var(--ink);
+    background: var(--card-3);
+    border-color: var(--chip-hue, var(--gold));
+  }
+  .lm-chip-count {
+    font-size: 12px;
+    opacity: 0.7;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Buttons. */
+  .lm-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    min-height: 46px;
+    padding: 11px 20px;
+    border-radius: 999px;
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 14.5px;
+    white-space: nowrap;
+    text-decoration: none;
+    color: var(--ink);
+    background: var(--card);
+    border: 1px solid var(--line);
+    transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+  }
+  .lm-btn:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in srgb, var(--gold) 55%, transparent);
+  }
+  .lm-btn-gold {
+    color: var(--on-gold);
+    font-weight: 800;
+    border-color: transparent;
+    background: linear-gradient(180deg, var(--gold-2), var(--gold));
+    box-shadow: 0 16px 40px -14px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+  }
+  .lm-btn-sm {
+    min-height: 36px;
+    padding: 6px 13px;
+    font-size: 13px;
+  }
+
+  .lm-icon-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    cursor: pointer;
+    color: var(--ink-2);
+    background: var(--card-2);
+    border: 1px solid var(--line-2);
+    transition: transform 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+  }
+  .lm-icon-btn:hover {
+    transform: scale(1.08);
+    color: var(--ink);
+    border-color: var(--line);
+  }
+
+  .lm-row-link {
+    transition: transform 0.2s ease, border-color 0.2s ease;
+    border: 1px solid transparent;
+  }
+  .lm-row-link:hover {
+    transform: translateX(3px);
+    border-color: var(--line);
+  }
+
+  .lm-input {
+    width: 100%;
+    height: 48px;
+    padding: 0 44px;
+    border-radius: 14px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--ink);
+    font: inherit;
+    font-size: 15px;
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    transition: border-color 0.15s ease;
+  }
+  .lm-input:focus-visible {
+    outline: none;
+    border-color: var(--gold);
+    box-shadow: 0 0 0 3px var(--glow);
+  }
+  .lm-input::-webkit-search-cancel-button {
+    display: none;
+  }
+
+  .lm-eyebrow {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+
+  .lm-skeleton {
+    border-radius: 12px;
+    background: linear-gradient(100deg, var(--card-2) 20%, var(--card-3) 50%, var(--card-2) 80%);
+    background-size: 220% 100%;
+    animation: shimmer 1.7s ease-in-out infinite;
+  }
+
+  .lm-spin {
+    animation: spin 0.9s linear infinite;
   }
 }
 
@@ -215,10 +464,20 @@
   @keyframes grow { from { opacity: .4; transform: scaleY(0) } to { opacity: 1; transform: scaleY(1) } }
   @keyframes draw { to { stroke-dashoffset: 0 } }
   @keyframes pulse-soft { 0%, 100% { opacity: 1; transform: scale(1) } 50% { opacity: .35; transform: scale(.78) } }
+  @keyframes shimmer { 0% { background-position: 120% 0 } 100% { background-position: -120% 0 } }
+  @keyframes spin { to { transform: rotate(360deg) } }
   @keyframes cloudfloat { 0%, 100% { transform: translateX(0) } 50% { transform: translateX(34px) } }
 
   .anim-pulse { animation: pulse-soft 2.2s ease-in-out infinite; }
   .anim-rise { animation: rise .6s ease both; }
+}
+
+/* On a phone the wordmark already links home; drop the duplicate nav item so
+   the header fits without squeezing. */
+@media (max-width: 460px) {
+  .lm-nav-home {
+    display: none !important;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
