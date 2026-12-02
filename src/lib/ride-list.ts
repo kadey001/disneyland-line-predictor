@@ -6,6 +6,17 @@ import { isOperating } from "./wait-format";
 export const STALE_AFTER_MS = 20 * 60 * 1000;
 
 /**
+ * After closing, the collector stops sampling until the park reopens — a gap of
+ * about seven hours every night. A ride last seen closed is still closed, not
+ * "delayed", for this long.
+ */
+export const CLOSED_QUIET_MS = 10 * 60 * 60 * 1000;
+
+function isSettled(status: string): boolean {
+    return status === "CLOSED" || status === "REFURBISHMENT";
+}
+
+/**
  * Flattened, render-ready view of a single ride: atlas identity merged with its
  * live status/wait and recent history. Shared by the home picks, the overview
  * grid, and the detail screen so the merge logic lives in one place.
@@ -24,7 +35,10 @@ export interface RideVM {
     measuredWait: number | null;
     /** ISO time of the live reading, when there is one. */
     lastUpdated: string | null;
-    /** The live reading is older than STALE_AFTER_MS (collector outage or feed stall). */
+    /**
+     * The live reading is too old to trust (collector outage or feed stall):
+     * older than STALE_AFTER_MS, or CLOSED_QUIET_MS for a ride last seen closed.
+     */
     isStale: boolean;
     history: RideHistoryEntry[];
 }
@@ -41,13 +55,18 @@ export function buildRideList(data: WaitTimesResponse | null | undefined, now: D
     const liveById = new Map(data.liveWaitTime?.map((l) => [l.rideId, l]) ?? []);
     const history = data.groupedRidesHistory ?? {};
 
+    // A ride that was down at closing time stays "down" overnight along with
+    // the closed ones, as long as nothing was last seen running.
+    const anyRunning = (data.liveWaitTime ?? []).some((l) => isOperating(l.status));
+
     const rides: RideVM[] = [];
     for (const park of data.attractionAtlas ?? []) {
         for (const ride of park.rides) {
             const live = liveById.get(ride.rideId);
             const status = live?.status ?? "UNKNOWN";
             const updatedMs = live?.lastUpdated ? new Date(live.lastUpdated).getTime() : NaN;
-            const isStale = !!now && !isNaN(updatedMs) && now.getTime() - updatedMs > STALE_AFTER_MS;
+            const quiet = isSettled(status) || (!anyRunning && status === "DOWN");
+            const isStale = !!now && !isNaN(updatedMs) && now.getTime() - updatedMs > (quiet ? CLOSED_QUIET_MS : STALE_AFTER_MS);
             rides.push({
                 id: ride.rideId,
                 name: ride.rideName,
@@ -117,10 +136,15 @@ export interface Freshness {
     latest: Date | null;
     /** Every live reading is stale: the feed itself is behind, not one ride. */
     feedDelayed: boolean;
+    /**
+     * Nothing is running and the feed has gone quiet for the night: the newest
+     * reading is old, but that is expected rather than a delay.
+     */
+    resting: boolean;
 }
 
 /** How fresh the feed is as a whole — drives the "updated … ago" label and the delay banner. */
-export function feedFreshness(rides: RideVM[]): Freshness {
+export function feedFreshness(rides: RideVM[], now: Date | null = null): Freshness {
     let latestMs = NaN;
     for (const r of rides) {
         if (!r.lastUpdated) continue;
@@ -128,8 +152,10 @@ export function feedFreshness(rides: RideVM[]): Freshness {
         if (!isNaN(t) && (isNaN(latestMs) || t > latestMs)) latestMs = t;
     }
     const withReading = rides.filter((r) => r.lastUpdated);
+    const feedDelayed = withReading.length > 0 && withReading.every((r) => r.isStale);
     return {
         latest: isNaN(latestMs) ? null : new Date(latestMs),
-        feedDelayed: withReading.length > 0 && withReading.every((r) => r.isStale),
+        feedDelayed,
+        resting: !feedDelayed && !!now && !isNaN(latestMs) && now.getTime() - latestMs > STALE_AFTER_MS,
     };
 }

@@ -241,6 +241,8 @@ export function rideStats(history: RideHistoryEntry[]): RideStats {
 
 export interface TrendInfo {
     dir: "up" | "down" | "flat";
+    /** Change in minutes over the last half hour (negative = shorter). */
+    delta: number;
     pct: number;
     label: string;
     color: string;
@@ -250,7 +252,8 @@ export interface TrendInfo {
 
 /**
  * How the line is moving: compares the latest wait to roughly 30 minutes earlier.
- * Mirrors the design's ±6% threshold and labelling.
+ * Reported in minutes — posted waits move in 5-minute steps, so a percentage
+ * turns 5 → 10 into "100% busier". Anything under one step counts as steady.
  */
 export function trendInfo(history: RideHistoryEntry[]): TrendInfo | null {
     const pts = numericValues(history);
@@ -273,14 +276,14 @@ export function trendInfo(history: RideHistoryEntry[]): TrendInfo | null {
     // Ensure the closest point is within the [15, 45] minutes window
     const backT = new Date(back.time).getTime();
     if (Math.abs(backT - target) > 15 * 60 * 1000) {
-        return { dir: "flat", pct: 0, label: "Holding steady", color: "var(--ink-3)", rot: 90 };
+        return { dir: "flat", delta: 0, pct: 0, label: "Holding steady", color: "var(--ink-3)", rot: 90 };
     }
-    
-    if (back.val <= 0) return { dir: "flat", pct: 0, label: "Holding steady", color: "var(--ink-3)", rot: 90 };
-    const pct = Math.round(((last.val - back.val) / back.val) * 100);
-    if (pct >= 6) return { dir: "up", pct, label: `${pct}% busier`, color: "var(--busy)", rot: 0 };
-    if (pct <= -6) return { dir: "down", pct, label: `${Math.abs(pct)}% quieter`, color: "var(--open)", rot: 180 };
-    return { dir: "flat", pct, label: "Holding steady", color: "var(--ink-3)", rot: 90 };
+
+    const delta = Math.round(last.val - back.val);
+    const pct = back.val > 0 ? Math.round((delta / back.val) * 100) : 0;
+    if (delta >= 5) return { dir: "up", delta, pct, label: `Up ${delta} min`, color: "var(--busy)", rot: 0 };
+    if (delta <= -5) return { dir: "down", delta, pct, label: `Down ${Math.abs(delta)} min`, color: "var(--open)", rot: 180 };
+    return { dir: "flat", delta, pct, label: "Holding steady", color: "var(--ink-3)", rot: 90 };
 }
 
 /**

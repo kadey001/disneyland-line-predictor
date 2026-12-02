@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WaitTimesResponse } from "./types";
-import { STALE_AFTER_MS, buildRideList, feedFreshness, shortestPicks, summarize } from "./ride-list";
+import { CLOSED_QUIET_MS, STALE_AFTER_MS, buildRideList, feedFreshness, shortestPicks, summarize } from "./ride-list";
 
 const NOW = new Date("2026-07-15T20:00:00Z");
 const iso = (minAgo: number) => new Date(NOW.getTime() - minAgo * 60000).toISOString();
@@ -97,6 +97,27 @@ describe("feedFreshness", () => {
     });
 
     it("has nothing to report for an empty list", () => {
-        expect(feedFreshness([])).toEqual({ latest: null, feedDelayed: false });
+        expect(feedFreshness([])).toEqual({ latest: null, feedDelayed: false, resting: false });
+    });
+
+    it("treats a closed park with a quiet feed as resting, not delayed", () => {
+        // Three hours after the last sweep: everything was closed, one ride was down.
+        const night = data([
+            { id: "a", wait: 0, status: "CLOSED", minAgo: 180 },
+            { id: "b", wait: 0, status: "DOWN", minAgo: 180 },
+            { id: "c", wait: 0, status: "REFURBISHMENT", minAgo: 180 },
+        ]);
+        const rides = buildRideList(night, NOW);
+        expect(rides.every((r) => !r.isStale && !r.isOpen)).toBe(true);
+        expect(feedFreshness(rides, NOW)).toMatchObject({ feedDelayed: false, resting: true });
+    });
+
+    it("still calls it a delay when rides were running, or the quiet runs past a night", () => {
+        const stalled = buildRideList(data([{ id: "a", wait: 0, status: "CLOSED", minAgo: 180 }, { id: "b", wait: 20, minAgo: 180 }, { id: "c", wait: 0, status: "DOWN", minAgo: 180 }]), NOW);
+        expect(stalled.map((r) => r.isStale)).toEqual([false, true, true]);
+
+        const tooLong = buildRideList(data([{ id: "a", wait: 0, status: "CLOSED", minAgo: CLOSED_QUIET_MS / 60000 + 1 }]), NOW);
+        expect(tooLong[0].isStale).toBe(true);
+        expect(feedFreshness(tooLong, NOW)).toMatchObject({ feedDelayed: true, resting: false });
     });
 });

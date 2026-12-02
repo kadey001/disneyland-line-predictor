@@ -6,6 +6,7 @@ import {
     buildTypicalProfile,
     dayTypeOf,
     patternForecast,
+    smoothedAnomaly,
     rideAdvice,
     roundToPostedStep,
     typicalAt,
@@ -185,6 +186,33 @@ describe("patternForecast", () => {
         expect(offset(240, 30)).toBeLessThan(offset(60, 60));
     });
 
+    it("smooths the anchor over recent readings instead of trusting one spike", () => {
+        // An hour of readings at the usual 60, then a single 90.
+        const recent = Array.from({ length: 20 }, (_, i) => ({
+            snapshotTime: new Date(now.getTime() - (i + 1) * 3 * MIN).toISOString(),
+            waitTime: 60,
+            status: "OPERATING",
+        })) as RideHistoryEntry[];
+        expect(smoothedAnomaly(profile, now, 90, recent)!).toBeLessThan(6);
+        expect(smoothedAnomaly(profile, now, 90, [])).toBe(30);
+        expect(smoothedAnomaly(profile, now, 90, recent, 0)).toBe(30);
+
+        const spike = patternForecast(profile, now, 90, { recent });
+        const sustained = patternForecast(profile, now, 90);
+        const at = (fc: ForecastPoint[], h: number) => fc.find((p) => p.horizonMin === h)!.wait;
+        // The next point still starts near the posted wait...
+        expect(at(spike, 15)).toBeGreaterThan(70);
+        // ...but an hour out a lone spike counts for far less than a sustained offset.
+        expect(at(spike, 60)).toBeLessThan(at(sustained, 60) - 15);
+    });
+
+    it("ignores closed, stale and future readings when smoothing", () => {
+        const entry = (minsAgo: number, waitTime: number, status = "OPERATING") =>
+            ({ snapshotTime: new Date(now.getTime() - minsAgo * MIN).toISOString(), waitTime, status }) as RideHistoryEntry;
+        const recent = [entry(10, 0, "DOWN"), entry(300, 5), entry(-10, 5)];
+        expect(smoothedAnomaly(profile, now, 90, recent)).toBe(30);
+    });
+
     it("widens the band with the horizon and never goes below zero", () => {
         const fc = patternForecast(profile, now, 0);
         for (const p of fc) {
@@ -193,7 +221,7 @@ describe("patternForecast", () => {
             expect(p.upper).toBeGreaterThanOrEqual(p.wait);
         }
         const width = (p: ForecastPoint) => p.upper - p.lower;
-        expect(width(fc[fc.length - 1])).toBeGreaterThanOrEqual(width(fc[0]));
+        expect(width(fc[fc.length - 1]) + 1e-9).toBeGreaterThanOrEqual(width(fc[0]));
     });
 
     it("stops where the ride is usually closed", () => {
@@ -262,6 +290,14 @@ describe("rideAdvice", () => {
         expect(advice.kind).toBe("steady");
         expect(advice.title).toBe("No clear reason to wait");
         expect(advice.detail).toContain("45 min");
+    });
+
+    it("does not call a slow build flat", () => {
+        // +12 only at the 3 h mark: past the "go now" look-ahead, but not steady either.
+        const waits = [60, 60, 61, 61, 62, 63, 64, 66, 68, 70, 71, 72];
+        const advice = rideAdvice(points(waits), 60)!;
+        expect(advice.kind).toBe("steady");
+        expect(advice.detail).toContain("more likely to build");
     });
 
     it("reports steady otherwise", () => {

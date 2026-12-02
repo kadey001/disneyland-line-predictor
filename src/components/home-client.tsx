@@ -8,7 +8,8 @@ import { useNow } from "@/hooks/use-now";
 import { useTypicalProfiles } from "@/hooks/use-typical";
 import { buildRideList, feedFreshness, shortestPicks, summarize, type RideVM } from "@/lib/ride-list";
 import { PARKS } from "@/lib/parks";
-import { typicalAt, usualVerdict, type UsualVerdict } from "@/lib/typical";
+import { rideOutlook, typicalAt, usualVerdict, type RideAdvice, type UsualVerdict } from "@/lib/typical";
+import { formatParkTimeRounded } from "@/lib/pacific-time";
 import { statusMeta, waitColor } from "@/lib/wait-format";
 import type { WaitTimesResponse } from "@/lib/types";
 import { HeartIcon, LiveStatus, SparkleIcon } from "@/components/bits";
@@ -63,7 +64,7 @@ export default function HomeClient({ initialData }: HomeClientProps) {
     const rides = useMemo(() => buildRideList(data, now), [data, now]);
     const picks = useMemo(() => shortestPicks(rides, 4), [rides]);
     const summary = useMemo(() => summarize(rides), [rides]);
-    const freshness = useMemo(() => feedFreshness(rides), [rides]);
+    const freshness = useMemo(() => feedFreshness(rides, now), [rides, now]);
     const savedRides = useMemo(() => rides.filter((r) => favs[r.id]), [rides, favs]);
 
     // Rides running well under their usual wait for this hour: the real bargains.
@@ -76,6 +77,20 @@ export default function HomeClient({ initialData }: HomeClientProps) {
             if (verdict?.kind === "quieter") out.push({ ride, verdict });
         }
         return out.sort((a, b) => a.verdict.delta - b.verdict.delta).slice(0, 4);
+    }, [rides, profiles, now]);
+
+    // Rides where the forecast says timing matters: about to climb, or clearly
+    // shorter later. Biggest swings first.
+    const timing = useMemo(() => {
+        if (!now) return [];
+        const out: { ride: RideVM; advice: RideAdvice; swing: number }[] = [];
+        for (const ride of rides) {
+            if (!ride.isOpen || ride.waitTime === null) continue;
+            const advice = rideOutlook(profiles[ride.id], now, ride.waitTime, ride.history);
+            if (!advice || advice.kind === "steady" || advice.wait === undefined || !advice.at) continue;
+            out.push({ ride, advice, swing: Math.abs(advice.wait - ride.waitTime) });
+        }
+        return out.sort((a, b) => b.swing - a.swing).slice(0, 4);
     }, [rides, profiles, now]);
 
     const parkSummaries = useMemo(
@@ -114,7 +129,7 @@ export default function HomeClient({ initialData }: HomeClientProps) {
 
                 {data && (
                     <div style={{ marginTop: "clamp(20px,3vh,28px)" }}>
-                        <LiveStatus latest={freshness.latest} now={now} feedDelayed={freshness.feedDelayed} error={error} isRefreshing={isRefreshing} onRefresh={refresh} />
+                        <LiveStatus latest={freshness.latest} now={now} feedDelayed={freshness.feedDelayed} resting={freshness.resting} error={error} isRefreshing={isRefreshing} onRefresh={refresh} />
                     </div>
                 )}
             </section>
@@ -137,6 +152,18 @@ export default function HomeClient({ initialData }: HomeClientProps) {
                             </PickList>
                         ) : (
                             <ParkPulse summaries={parkSummaries} busiest={summary.busiest} busiestId={summary.busiestId} busiestWait={summary.busiestWait} />
+                        )}
+                        {timing.length > 0 && (
+                            <PickList title="Worth timing" href="/wait-times">
+                                {timing.map(({ ride, advice }) => {
+                                    const when = formatParkTimeRounded(new Date(advice.at!));
+                                    return advice.kind === "go" ? (
+                                        <PickRow key={ride.id} ride={ride} note={`Go now · about ${advice.wait} min by ${when}`} noteColor="var(--gold-2)" />
+                                    ) : (
+                                        <PickRow key={ride.id} ride={ride} note={`Shorter around ${when} · about ${advice.wait} min`} />
+                                    );
+                                })}
+                            </PickList>
                         )}
                     </div>
                 ) : (
@@ -212,7 +239,7 @@ function PickList({ title, href, children }: { title: string; href: string; chil
     );
 }
 
-function PickRow({ ride, rank, note }: { ride: RideVM; rank?: number; note?: string }) {
+function PickRow({ ride, rank, note, noteColor = "var(--open)" }: { ride: RideVM; rank?: number; note?: string; noteColor?: string }) {
     const live = ride.isOpen && ride.waitTime !== null;
     const status = statusMeta(ride.status, ride.waitTime, { stale: ride.isStale });
     return (
@@ -226,7 +253,7 @@ function PickRow({ ride, rank, note }: { ride: RideVM; rank?: number; note?: str
             )}
             <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 700, fontSize: 15, color: "var(--ink)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{ride.name}</div>
-                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: note ? "var(--open)" : "var(--ink-3)", fontWeight: note ? 600 : 400 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: note ? noteColor : "var(--ink-3)", fontWeight: note ? 600 : 400 }}>
                     <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: "50%", background: ride.hue, flex: "none" }} />
                     <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{note ?? ride.parkLabel}</span>
                 </div>

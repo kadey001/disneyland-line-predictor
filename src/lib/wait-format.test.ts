@@ -218,15 +218,15 @@ describe("trendInfo", () => {
 
     it("flags a rising line vs ~30 minutes earlier", () => {
         const t = trendInfo([h(0, 20), h(10, 22), h(20, 26), h(30, 30)]);
-        expect(t).toMatchObject({ dir: "up", pct: 50, label: "50% busier", rot: 0 });
+        expect(t).toMatchObject({ dir: "up", delta: 10, pct: 50, label: "Up 10 min", rot: 0 });
     });
 
     it("flags a falling line", () => {
         const t = trendInfo([h(0, 30), h(10, 28), h(20, 24), h(30, 20)]);
-        expect(t).toMatchObject({ dir: "down", pct: -33, label: "33% quieter", rot: 180 });
+        expect(t).toMatchObject({ dir: "down", delta: -10, pct: -33, label: "Down 10 min", rot: 180 });
     });
 
-    it("holds steady inside the ±6% band", () => {
+    it("holds steady when the change is under one posted step", () => {
         const t = trendInfo([h(0, 30), h(10, 30), h(20, 31), h(30, 31)]);
         expect(t).toMatchObject({ dir: "flat", label: "Holding steady", rot: 90 });
     });
@@ -238,9 +238,9 @@ describe("trendInfo", () => {
         expect(t).toMatchObject({ dir: "flat", label: "Holding steady" });
     });
 
-    it("holds steady rather than dividing by a zero baseline", () => {
+    it("reports minutes from a walk-on baseline without dividing by zero", () => {
         const t = trendInfo([h(0, 0, "OPERATING"), h(30, 30, "OPERATING")]);
-        expect(t).toMatchObject({ dir: "flat", pct: 0 });
+        expect(t).toMatchObject({ dir: "up", delta: 30, pct: 0, label: "Up 30 min" });
     });
 
     it("ignores closed samples when picking the baseline", () => {

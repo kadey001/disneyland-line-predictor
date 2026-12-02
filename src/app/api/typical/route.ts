@@ -4,7 +4,8 @@ import type { TypicalProfiles } from '@/lib/typical';
 import { TYPICAL_WINDOW_DAYS, getAllTypicalProfiles, getTypicalProfile, knownRideIds } from '@/lib/typical-server';
 import { UpstreamError, isValidRideId } from '@/lib/wait-times-server';
 
-// A cold all-rides build fetches four weeks of history per ride.
+// A single cold ride can wait on one slow history fetch; the all-rides call
+// answers within its own time budget (see typical-server).
 export const maxDuration = 60;
 
 // Profiles move slowly, so let the CDN hold them for an hour and serve stale
@@ -24,6 +25,7 @@ export async function GET(request: NextRequest) {
 
     try {
         let profiles: TypicalProfiles;
+        let pending = 0;
         if (rideId) {
             if (!isValidRideId(rideId)) {
                 return NextResponse.json({ error: 'Invalid ride_id' }, { status: 400 });
@@ -33,12 +35,13 @@ export async function GET(request: NextRequest) {
             }
             profiles = { [rideId]: await getTypicalProfile(rideId) };
         } else {
-            profiles = await getAllTypicalProfiles();
+            ({ profiles, pending } = await getAllTypicalProfiles());
         }
 
         return NextResponse.json(
-            { windowDays: TYPICAL_WINDOW_DAYS, generatedAt: new Date().toISOString(), profiles },
-            { status: 200, headers: { 'Cache-Control': CACHE_CONTROL } },
+            { windowDays: TYPICAL_WINDOW_DAYS, generatedAt: new Date().toISOString(), pending, profiles },
+            // A partial answer must not be cached: the client asks again for the rest.
+            { status: 200, headers: { 'Cache-Control': pending > 0 ? 'no-store' : CACHE_CONTROL } },
         );
     } catch (error) {
         const status = error instanceof UpstreamError ? error.status : 500;

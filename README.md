@@ -50,8 +50,11 @@ through two small server routes that add caching, validation and rate limiting:
 
 The detail page prefers the trained model's forecast (`groupedPredictions`,
 written by the `ml/` batch job). When that isn't being served, it falls back to
-a **pattern forecast** (`src/lib/typical.ts`): the ride's usual curve, anchored
-on the live wait, with today's offset fading over about three hours.
+a **pattern forecast** (`src/lib/typical.ts`): the ride's usual curve, shifted
+by how today has been running (its offset from usual, averaged over the last
+hour or so of readings rather than taken from one noisy posted number), with
+that offset fading slowly over the following hours. The same forecast drives
+the "Go now" / "Shorter around 8:30 PM" hints on ride cards and the home page.
 
 Nothing forecasts in the UI unless it beats persistence ("the posted wait stays
 what it is") out of sample. The pattern forecast's walk-forward backtest:
@@ -60,10 +63,21 @@ what it is") out of sample. The pattern forecast's walk-forward backtest:
 npm run backtest:usual
 ```
 
-Last run (17 rides, 21 test days, 28-day profiles): a wash at +30 min, then
-**+5 % at 1 h, +13 % at 2 h, +19 % at 4 h** over persistence, with the 50 % band
-covering 43–48 % of outcomes. The script exits non-zero if any horizon ≥ 60 min
-stops beating persistence. See `docs/prediction-methods-explainer.md` for the
+Last run (17 rides, 42 test days, 28-day profiles):
+
+| Looking ahead | Average miss | Persistence | Improvement |
+|---|---|---|---|
+| 30 min | 7.5 min | 8.1 min | +7 % |
+| 1 h | 8.0 min | 9.3 min | +14 % |
+| 2 h | 8.7 min | 10.9 min | +20 % |
+| 4 h | 9.6 min | 13.4 min | +29 % |
+
+It won 6–7 of the 7 test weeks at every horizon, and the shaded 50 % band held
+49–51 % of outcomes. The advice is graded too: "Go now" was followed by a
+longer line 75 % of the time (a shorter one 7 %), and "Better later" by a
+shorter line 87 % of the time (a longer one 6 %). The script exits non-zero if
+any horizon stops beating persistence or either kind of advice holds less than
+65 % of the time. See `docs/prediction-methods-explainer.md` for the
 model itself.
 
 ## Quick start (web)

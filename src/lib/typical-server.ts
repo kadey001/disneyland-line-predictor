@@ -1,57 +1,119 @@
 import { pacificParts } from "./pacific-time";
-import { TTLCache } from "./ttl-cache";
 import { buildTypicalProfile, type TypicalProfile, type TypicalProfiles } from "./typical";
 import { fetchUpstream, loadWaitTimes } from "./wait-times-server";
 
 /**
  * Builds and caches each ride's usual-wait profile from the last four weeks of
- * posted waits. A profile changes slowly (one new day in 28), so it is cached
- * for hours; the raw history behind it (~8k samples per ride) never leaves the
- * server — clients get the ~100 summary cells.
+ * posted waits. The raw history behind a profile (~8k samples per ride) never
+ * leaves the server — clients get the ~100 summary cells.
+ *
+ * Four weeks of history is a slow upstream query (10 s+ per ride on a bad day),
+ * so nothing here makes a visitor wait for a full rebuild:
+ *   - a profile that has gone stale is served as-is while it rebuilds
+ *     (it changes by one day in 28);
+ *   - the all-rides call returns whatever is ready within a time budget and
+ *     reports how many are still building, so the client can ask again;
+ *   - builds run through one small queue, however many requests ask for them.
  */
 
 export const TYPICAL_WINDOW_DAYS = 28;
 export const TYPICAL_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
-/** Per-ride history fetches allowed at once; the upstream database is a micro instance. */
-const UPSTREAM_CONCURRENCY = 3;
-const HISTORY_TIMEOUT_MS = 20_000;
+/** History fetches allowed at once; the upstream database is a micro instance. */
+const UPSTREAM_CONCURRENCY = 2;
+const HISTORY_TIMEOUT_MS = 40_000;
+/** After a failed build, leave that ride alone for a while rather than hammering upstream. */
+const FAILURE_BACKOFF_MS = 2 * 60 * 1000;
 
-const cache = new TTLCache<TypicalProfile>(TYPICAL_CACHE_TTL_MS);
-const inFlight = new Map<string, Promise<TypicalProfile>>();
-
-function cacheKey(rideId: string, todayKey: string): string {
-    // Keyed by park day so a profile never includes "today" from a stale build.
-    return `${rideId}:${todayKey}`;
+interface Entry {
+    profile: TypicalProfile;
+    /** Park day the profile was built for (it excludes that day). */
+    dayKey: string;
+    builtAt: number;
 }
 
-async function buildProfile(rideId: string, todayKey: string): Promise<TypicalProfile> {
-    const data = await fetchUpstream({ rideId, windowHours: TYPICAL_WINDOW_DAYS * 24 }, HISTORY_TIMEOUT_MS);
-    // Today is excluded: "usual" is what today gets compared against.
-    return buildTypicalProfile(data.groupedRidesHistory?.[rideId] ?? [], {
-        beforeDayKey: todayKey,
-        windowDays: TYPICAL_WINDOW_DAYS,
+const store = new Map<string, Entry>();
+const inFlight = new Map<string, Promise<TypicalProfile>>();
+const failedAt = new Map<string, number>();
+
+// One queue for every build; a ride someone is looking at goes to the front.
+const queue: (() => void)[] = [];
+let running = 0;
+
+function schedule<T>(task: () => Promise<T>, urgent: boolean): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        const run = () => {
+            running++;
+            task()
+                .then(resolve, reject)
+                .finally(() => {
+                    running--;
+                    queue.shift()?.();
+                });
+        };
+        if (running < UPSTREAM_CONCURRENCY) run();
+        else if (urgent) queue.unshift(run);
+        else queue.push(run);
     });
 }
 
-export function getTypicalProfile(rideId: string, now: Date = new Date()): Promise<TypicalProfile> {
-    const todayKey = pacificParts(now).dayKey;
-    const key = cacheKey(rideId, todayKey);
+function isFresh(entry: Entry | undefined, todayKey: string, nowMs: number): boolean {
+    return !!entry && entry.dayKey === todayKey && nowMs - entry.builtAt < TYPICAL_CACHE_TTL_MS;
+}
 
-    const cached = cache.get(key);
-    if (cached) return Promise.resolve(cached.data);
-
-    const pending = inFlight.get(key);
+function build(rideId: string, todayKey: string, urgent: boolean): Promise<TypicalProfile> {
+    const pending = inFlight.get(rideId);
     if (pending) return pending;
 
-    const request = buildProfile(rideId, todayKey)
+    const request = schedule(async () => {
+        const data = await fetchUpstream({ rideId, windowHours: TYPICAL_WINDOW_DAYS * 24 }, HISTORY_TIMEOUT_MS);
+        // Today is excluded: "usual" is what today gets compared against.
+        return buildTypicalProfile(data.groupedRidesHistory?.[rideId] ?? [], {
+            beforeDayKey: todayKey,
+            windowDays: TYPICAL_WINDOW_DAYS,
+        });
+    }, urgent)
         .then((profile) => {
-            cache.set(key, profile);
+            store.set(rideId, { profile, dayKey: todayKey, builtAt: Date.now() });
+            failedAt.delete(rideId);
             return profile;
         })
-        .finally(() => inFlight.delete(key));
-    inFlight.set(key, request);
+        .catch((error) => {
+            failedAt.set(rideId, Date.now());
+            throw error;
+        })
+        .finally(() => inFlight.delete(rideId));
+    inFlight.set(rideId, request);
     return request;
+}
+
+function inBackoff(rideId: string, nowMs: number): boolean {
+    const at = failedAt.get(rideId);
+    return at !== undefined && nowMs - at < FAILURE_BACKOFF_MS;
+}
+
+/** Starts a rebuild nobody waits for; failures are logged and retried later. */
+function refreshInBackground(rideId: string, todayKey: string, nowMs: number): void {
+    if (inFlight.has(rideId) || inBackoff(rideId, nowMs)) return;
+    build(rideId, todayKey, false).catch((error) => {
+        console.error(`Usual-wait profile failed for ${rideId}:`, error instanceof Error ? error.message : error);
+    });
+}
+
+/**
+ * One ride's profile. Fresh or stale, a stored profile returns at once (a
+ * stale one is refreshed behind the scenes); only a ride with nothing stored
+ * waits for its build, at the front of the queue.
+ */
+export function getTypicalProfile(rideId: string, now: Date = new Date()): Promise<TypicalProfile> {
+    const todayKey = pacificParts(now).dayKey;
+    const nowMs = now.getTime();
+    const entry = store.get(rideId);
+    if (entry) {
+        if (!isFresh(entry, todayKey, nowMs)) refreshInBackground(rideId, todayKey, nowMs);
+        return Promise.resolve(entry.profile);
+    }
+    return build(rideId, todayKey, true);
 }
 
 /** Ride ids currently in the atlas (the only ids a profile may be requested for). */
@@ -60,25 +122,61 @@ export async function knownRideIds(): Promise<string[]> {
     return (data.attractionAtlas ?? []).flatMap((park) => park.rides.map((r) => r.rideId));
 }
 
-/**
- * Profiles for every ride, built a few at a time. A ride whose history fetch
- * fails is simply left out — the UI treats a missing profile as "no usual yet".
- */
-export async function getAllTypicalProfiles(now: Date = new Date()): Promise<TypicalProfiles> {
-    const rideIds = await knownRideIds();
-    const profiles: TypicalProfiles = {};
-    let next = 0;
+export interface AllProfilesResult {
+    profiles: TypicalProfiles;
+    /** Rides whose first profile is still being built; ask again shortly. */
+    pending: number;
+}
 
-    const worker = async () => {
-        while (next < rideIds.length) {
-            const rideId = rideIds[next++];
-            try {
-                profiles[rideId] = await getTypicalProfile(rideId, now);
-            } catch (error) {
-                console.error(`Usual-wait profile failed for ${rideId}:`, error instanceof Error ? error.message : error);
-            }
+/**
+ * Profiles for every ride that has one, waiting at most `budgetMs` for builds
+ * in progress. A ride whose history fetch fails is simply left out — the UI
+ * treats a missing profile as "no usual yet".
+ */
+export async function getAllTypicalProfiles(now: Date = new Date(), budgetMs = 20_000): Promise<AllProfilesResult> {
+    const rideIds = await knownRideIds();
+    const todayKey = pacificParts(now).dayKey;
+    const nowMs = now.getTime();
+
+    const waiting: Promise<unknown>[] = [];
+    for (const rideId of rideIds) {
+        const entry = store.get(rideId);
+        if (isFresh(entry, todayKey, nowMs)) continue;
+        if (entry) {
+            refreshInBackground(rideId, todayKey, nowMs);
+        } else if (inFlight.has(rideId) || !inBackoff(rideId, nowMs)) {
+            waiting.push(
+                build(rideId, todayKey, false).catch((error) => {
+                    console.error(`Usual-wait profile failed for ${rideId}:`, error instanceof Error ? error.message : error);
+                }),
+            );
         }
-    };
-    await Promise.all(Array.from({ length: Math.min(UPSTREAM_CONCURRENCY, rideIds.length) }, worker));
-    return profiles;
+    }
+
+    if (waiting.length > 0) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const budget = new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, budgetMs);
+        });
+        await Promise.race([Promise.all(waiting), budget]);
+        clearTimeout(timer);
+    }
+
+    const profiles: TypicalProfiles = {};
+    let pending = 0;
+    for (const rideId of rideIds) {
+        const entry = store.get(rideId);
+        if (entry) profiles[rideId] = entry.profile;
+        else if (inFlight.has(rideId)) pending++;
+    }
+    return { profiles, pending };
+}
+
+/** Test hook: forget everything. */
+export function resetTypicalStoreForTests(): void {
+    store.clear();
+    inFlight.clear();
+    failedAt.clear();
+    queue.length = 0;
+    running = 0;
 }

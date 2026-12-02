@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { buildRideList, feedFreshness, summarize, type RideVM } from "@/lib/ride-list";
 import { PARKS } from "@/lib/parks";
 import { pacificDayPart } from "@/lib/pacific-time";
-import { typicalAt, usualVerdict, type UsualVerdict } from "@/lib/typical";
+import { rideOutlook, typicalAt, usualVerdict, type RideAdvice, type UsualVerdict } from "@/lib/typical";
 import type { WaitTimesResponse } from "@/lib/types";
 import { useLocalValue } from "@/lib/local-store";
 import { useFavorites } from "@/hooks/use-favorites";
@@ -76,7 +76,7 @@ export default function WaitTimesGrid({ initialData }: WaitTimesGridProps) {
 
     const rides = useMemo(() => buildRideList(data, now), [data, now]);
     const summary = useMemo(() => summarize(rides), [rides]);
-    const freshness = useMemo(() => feedFreshness(rides), [rides]);
+    const freshness = useMemo(() => feedFreshness(rides, now), [rides, now]);
 
     const verdicts = useMemo(() => {
         const map = new Map<string, UsualVerdict>();
@@ -85,6 +85,17 @@ export default function WaitTimesGrid({ initialData }: WaitTimesGridProps) {
             if (!r.isOpen) continue;
             const v = usualVerdict(r.waitTime, typicalAt(profiles[r.id], now));
             if (v) map.set(r.id, v);
+        }
+        return map;
+    }, [rides, profiles, now]);
+
+    const outlooks = useMemo(() => {
+        const map = new Map<string, RideAdvice>();
+        if (!now) return map;
+        for (const r of rides) {
+            if (!r.isOpen) continue;
+            const advice = rideOutlook(profiles[r.id], now, r.waitTime, r.history);
+            if (advice) map.set(r.id, advice);
         }
         return map;
     }, [rides, profiles, now]);
@@ -158,7 +169,7 @@ export default function WaitTimesGrid({ initialData }: WaitTimesGridProps) {
                     <h1 className="font-serif" style={{ fontWeight: 700, fontSize: "clamp(30px,4.6vw,46px)", lineHeight: 1.02, margin: 0, letterSpacing: "-0.3px" }} suppressHydrationWarning>{heading}</h1>
                     <p style={{ margin: "7px 0 0", color: "var(--ink-2)", fontSize: 15 }}>{subline}</p>
                 </div>
-                <LiveStatus latest={freshness.latest} now={now} feedDelayed={freshness.feedDelayed} error={error} isRefreshing={isRefreshing} onRefresh={refresh} />
+                <LiveStatus latest={freshness.latest} now={now} feedDelayed={freshness.feedDelayed} resting={freshness.resting} error={error} isRefreshing={isRefreshing} onRefresh={refresh} />
             </div>
 
             <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", marginBottom: 14 }}>
@@ -249,7 +260,7 @@ export default function WaitTimesGrid({ initialData }: WaitTimesGridProps) {
             {filtered.length > 0 ? (
                 <div style={GRID}>
                     {filtered.map((ride) => (
-                        <RideCard key={ride.id} ride={ride} isFav={isFav(ride.id)} onToggleFav={toggleFav} verdict={verdicts.get(ride.id) ?? null} />
+                        <RideCard key={ride.id} ride={ride} isFav={isFav(ride.id)} onToggleFav={toggleFav} verdict={verdicts.get(ride.id) ?? null} outlook={outlooks.get(ride.id) ?? null} />
                     ))}
                 </div>
             ) : savedOnly && favCount === 0 ? (

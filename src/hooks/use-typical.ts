@@ -4,6 +4,8 @@ import type { TypicalProfile, TypicalProfiles } from "@/lib/typical";
 interface TypicalResponse {
     windowDays: number;
     generatedAt: string;
+    /** Rides whose profile is still being built server-side. */
+    pending?: number;
     profiles: TypicalProfiles;
 }
 
@@ -15,6 +17,12 @@ const pending = new Map<string, Promise<void>>();
 // Requests that have finished, successfully or not ("*" = the all-rides one).
 const settled = new Set<string>();
 const subscribers = new Set<() => void>();
+// A cold server builds profiles a few at a time and answers with what it has;
+// keep asking until the set is complete (bounded, in case a ride never builds).
+const RETRY_DELAY_MS = 12_000;
+const MAX_RETRIES = 25;
+let retries = 0;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
 function load(rideId?: string): Promise<void> {
     const key = rideId ?? "*";
@@ -26,7 +34,19 @@ function load(rideId?: string): Promise<void> {
             if (!response.ok) return;
             const body = (await response.json()) as TypicalResponse;
             Object.assign(loaded, body.profiles ?? {});
-            if (!rideId) allLoaded = true;
+            if (!rideId) {
+                if ((body.pending ?? 0) > 0 && retries < MAX_RETRIES) {
+                    retries++;
+                    if (!retryTimer) {
+                        retryTimer = setTimeout(() => {
+                            retryTimer = null;
+                            load();
+                        }, RETRY_DELAY_MS);
+                    }
+                } else {
+                    allLoaded = true;
+                }
+            }
             subscribers.forEach((notify) => notify());
         })
         .catch(() => {
@@ -56,7 +76,7 @@ function useProfilesVersion(): void {
 export function useTypicalProfiles(): TypicalProfiles {
     useProfilesVersion();
     useEffect(() => {
-        if (!allLoaded) load();
+        if (!allLoaded && !retryTimer) load();
     }, []);
     return loaded;
 }
@@ -71,5 +91,5 @@ export function useTypicalProfile(rideId: string): { profile: TypicalProfile | n
         if (!loaded[rideId]) load(rideId);
     }, [rideId]);
     const profile = loaded[rideId] ?? null;
-    return { profile, isLoading: !profile && !settled.has(rideId) && !settled.has("*") };
+    return { profile, isLoading: !profile && !settled.has(rideId) };
 }

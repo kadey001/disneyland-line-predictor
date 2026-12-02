@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Cormorant_Garamond, Mulish } from "next/font/google";
+import localFont from "next/font/local";
 import { ThemeProvider } from "@/providers";
 import "./globals.css";
 import Header from "@/components/header";
@@ -9,18 +9,23 @@ import { Analytics } from "@vercel/analytics/next"
 import { SpeedInsights } from "@vercel/speed-insights/next"
 import { ErrorBoundaryWrapper } from "@/components/error-boundary-wrapper";
 
-const cormorant = Cormorant_Garamond({
+// Fonts are bundled (variable woff2, SIL Open Font License — see ./fonts)
+// rather than fetched from Google at build time, so a build or dev start never
+// depends on what the font service returns that day.
+const cormorant = localFont({
+  src: "./fonts/cormorant-garamond-latin-wght-normal.woff2",
   variable: "--font-cormorant",
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
+  weight: "300 700",
   display: "swap",
+  fallback: ["Georgia", "serif"],
 });
 
-const mulish = Mulish({
+const mulish = localFont({
+  src: "./fonts/mulish-latin-wght-normal.woff2",
   variable: "--font-mulish",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700", "800"],
+  weight: "200 1000",
   display: "swap",
+  fallback: ["ui-sans-serif", "system-ui", "sans-serif"],
 });
 
 const DESCRIPTION = "Less waiting, more wonder. Live ride wait times, what's usual for this hour, and where each line is heading next.";

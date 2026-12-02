@@ -2,8 +2,8 @@
 
 import type { CSSProperties, ReactNode } from "react";
 import type { StatusMeta, TrendInfo } from "@/lib/wait-format";
-import type { UsualVerdict } from "@/lib/typical";
-import { formatAgo, formatParkTime } from "@/lib/pacific-time";
+import type { RideAdvice, UsualVerdict } from "@/lib/typical";
+import { formatAgo, formatParkTime, formatParkTimeRounded } from "@/lib/pacific-time";
 
 /** Small shared presentational pieces used across the home, grid and detail screens. */
 
@@ -88,12 +88,30 @@ export function UsualBadge({ verdict, style }: { verdict: UsualVerdict | null; s
     );
 }
 
-export function TrendLine({ trend, style }: { trend: TrendInfo | null; style?: CSSProperties }) {
+/** "Go now · ~45 min by 5:00 PM" — only for a forecast that says to act, never for "steady". */
+export function OutlookLine({ advice, style }: { advice: RideAdvice | null; style?: CSSProperties }) {
+    if (!advice || advice.kind === "steady" || !advice.at || advice.wait === undefined) return null;
+    const when = formatParkTimeRounded(new Date(advice.at));
+    const go = advice.kind === "go";
+    const color = go ? "var(--gold-2)" : "var(--open)";
+    return (
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 700, color, ...style }}>
+            <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" style={{ stroke: "currentColor", fill: "none", strokeWidth: 2.4, strokeLinecap: "round", strokeLinejoin: "round", flex: "none" }}>
+                <circle cx="12" cy="12" r="9" />
+                <polyline points="12 7 12 12 15.5 14" />
+            </svg>
+            {go ? `Go now · about ${advice.wait} min by ${when}` : `Shorter around ${when} · about ${advice.wait} min`}
+        </span>
+    );
+}
+
+export function TrendLine({ trend, style, suffix = "" }: { trend: TrendInfo | null; style?: CSSProperties; suffix?: string }) {
     if (!trend) return null;
     return (
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, color: trend.color, ...style }}>
             <ArrowIcon rot={trend.rot} color={trend.color} />
             {trend.label}
+            {suffix}
         </span>
     );
 }
@@ -104,6 +122,8 @@ interface LiveStatusProps {
     /** Current time; null until mounted (renders a neutral label meanwhile). */
     now: Date | null;
     feedDelayed: boolean;
+    /** The park is closed and the feed is quiet for the night (expected, not a delay). */
+    resting?: boolean;
     error: string | null;
     isRefreshing: boolean;
     onRefresh: () => void;
@@ -114,7 +134,7 @@ interface LiveStatusProps {
  * explicit notice when the feed is behind or a refresh failed — so an old
  * snapshot is never passed off as live.
  */
-export function LiveStatus({ latest, now, feedDelayed, error, isRefreshing, onRefresh }: LiveStatusProps) {
+export function LiveStatus({ latest, now, feedDelayed, resting = false, error, isRefreshing, onRefresh }: LiveStatusProps) {
     let dot = "var(--open)";
     let text: ReactNode = "Live";
     if (feedDelayed && latest) {
@@ -123,13 +143,16 @@ export function LiveStatus({ latest, now, feedDelayed, error, isRefreshing, onRe
     } else if (error) {
         dot = "var(--busy)";
         text = <>{error} Showing the last update{latest ? ` from ${formatParkTime(latest)}` : ""}.</>;
+    } else if (resting && latest) {
+        dot = "var(--ink-3)";
+        text = <>Park closed · last checked {formatParkTime(latest)} park time</>;
     } else if (latest && now) {
         text = <>Live · updated {formatAgo(latest, now)}</>;
     }
 
     return (
         <div role="status" aria-live="polite" style={{ display: "inline-flex", alignItems: "center", gap: 9, fontSize: 13, fontWeight: 600, color: "var(--ink-2)", minHeight: 36 }}>
-            <span className={!feedDelayed && !error ? "anim-pulse" : undefined} style={{ width: 8, height: 8, borderRadius: "50%", background: dot, flex: "none", boxShadow: `0 0 8px ${dot}` }} />
+            <span className={!feedDelayed && !resting && !error ? "anim-pulse" : undefined} style={{ width: 8, height: 8, borderRadius: "50%", background: dot, flex: "none", boxShadow: `0 0 8px ${dot}` }} />
             <span>{text}</span>
             <button type="button" onClick={onRefresh} disabled={isRefreshing} aria-label="Refresh wait times" title="Refresh" className="lm-icon-btn" style={{ width: 32, height: 32 }}>
                 <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" className={isRefreshing ? "lm-spin" : undefined} style={{ stroke: "currentColor", fill: "none", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round" }}>

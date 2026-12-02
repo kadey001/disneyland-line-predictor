@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import type { RideVM } from "@/lib/ride-list";
-import type { UsualVerdict } from "@/lib/typical";
+import type { RideAdvice, UsualVerdict } from "@/lib/typical";
 import { formatParkTime } from "@/lib/pacific-time";
 import { statusMeta, waitColor, sparkPath, trendInfo, measuredMeta, isOperating } from "@/lib/wait-format";
-import { HeartIcon, ParkTag, StatusPill, TrendLine, UsualBadge } from "@/components/bits";
+import { HeartIcon, OutlookLine, ParkTag, StatusPill, TrendLine, UsualBadge } from "@/components/bits";
 
 interface RideCardProps {
     ride: RideVM;
@@ -13,9 +13,11 @@ interface RideCardProps {
     onToggleFav: (id: string) => void;
     /** Live wait vs the usual for this hour; null when unknown. */
     verdict?: UsualVerdict | null;
+    /** Forecast advice for the next few hours; only "go" / "wait" are shown. */
+    outlook?: RideAdvice | null;
 }
 
-export default function RideCard({ ride, isFav, onToggleFav, verdict = null }: RideCardProps) {
+export default function RideCard({ ride, isFav, onToggleFav, verdict = null, outlook = null }: RideCardProps) {
     const status = statusMeta(ride.status, ride.waitTime, { stale: ride.isStale });
     // A stale reading is still shown (dimmed, with its time) rather than hidden.
     const hasWait = isOperating(ride.status) && ride.waitTime !== null;
@@ -25,7 +27,10 @@ export default function RideCard({ ride, isFav, onToggleFav, verdict = null }: R
     const trend = live ? trendInfo(ride.history) : null;
     const measured = live ? measuredMeta(ride.waitTime, ride.measuredWait) : null;
     const showVerdict = live && verdict && verdict.kind !== "typical";
-    const showTrend = trend && trend.dir !== "flat";
+    const showOutlook = live && !!outlook && outlook.kind !== "steady";
+    // The forecast says where the line is heading; the short-term trend arrow
+    // would only repeat (or contradict) it.
+    const showTrend = trend && trend.dir !== "flat" && !showOutlook;
 
     const waitText = hasWait ? `${ride.waitTime} minute wait` : status.label;
 
@@ -78,10 +83,11 @@ export default function RideCard({ ride, isFav, onToggleFav, verdict = null }: R
                 </div>
             </div>
 
-            {(showVerdict || showTrend) && (
+            {(showVerdict || showTrend || showOutlook) && (
                 <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 14px", borderTop: "1px solid var(--line-2)", paddingTop: 11 }}>
                     {showVerdict && <UsualBadge verdict={verdict} />}
-                    {showTrend && <TrendLine trend={trend} />}
+                    {showTrend && <TrendLine trend={trend} suffix=" in the last half hour" />}
+                    {showOutlook && <OutlookLine advice={outlook} />}
                 </div>
             )}
 

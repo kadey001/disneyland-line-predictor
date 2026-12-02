@@ -76,7 +76,7 @@ export default function RideDetailClient({ rideId, initialData }: RideDetailClie
 
     const rides = useMemo(() => buildRideList(data, now), [data, now]);
     const ride = useMemo(() => rides.find((r) => r.id === rideId) ?? null, [rides, rideId]);
-    const freshness = useMemo(() => feedFreshness(rides), [rides]);
+    const freshness = useMemo(() => feedFreshness(rides, now), [rides, now]);
 
     const rideHistory = data?.groupedRidesHistory?.[rideId];
     const todayHistory = useMemo(() => parkDayHistory(rideHistory ?? [], now ?? undefined), [rideHistory, now]);
@@ -93,7 +93,7 @@ export default function RideDetailClient({ rideId, initialData }: RideDetailClie
 
     // Prefer the trained model's forecast (ride_prediction, served as
     // groupedPredictions). Until that job is serving, fall back to the pattern
-    // forecast: this ride's usual curve anchored on the live wait.
+    // forecast: this ride's usual curve, shifted by how today has been running.
     const predictions = data?.groupedPredictions?.[rideId];
     const { forecast, forecastSource } = useMemo((): { forecast: ForecastPoint[]; forecastSource: "model" | "pattern" | null } => {
         if (!now || currentWait === null) return { forecast: [], forecastSource: null };
@@ -103,9 +103,9 @@ export default function RideDetailClient({ rideId, initialData }: RideDetailClie
             .filter((p) => p.horizonMin > 0)
             .sort((a, b) => a.horizonMin - b.horizonMin);
         if (modelPoints.length >= 2) return { forecast: modelPoints, forecastSource: "model" };
-        const pattern = patternForecast(profile, now, currentWait);
+        const pattern = patternForecast(profile, now, currentWait, { recent: todayHistory });
         return pattern.length >= 2 ? { forecast: pattern, forecastSource: "pattern" } : { forecast: [], forecastSource: null };
-    }, [predictions, profile, now, currentWait]);
+    }, [predictions, profile, now, currentWait, todayHistory]);
     const advice = useMemo(() => rideAdvice(forecast, currentWait), [forecast, currentWait]);
 
     // The park day (4 AM → 4 AM) decides which "usual" applies and where the chart starts.
@@ -152,7 +152,7 @@ export default function RideDetailClient({ rideId, initialData }: RideDetailClie
                     <h1 className="font-serif" style={{ fontWeight: 700, fontSize: "clamp(32px,5.4vw,54px)", lineHeight: 1, margin: 0, letterSpacing: "-0.4px" }}>{ride.name}</h1>
                     <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px 14px", marginTop: 12 }}>
                         <StatusPill status={status} pulse size="md" />
-                        <LiveStatus latest={freshness.latest} now={now} feedDelayed={freshness.feedDelayed} error={error} isRefreshing={isRefreshing} onRefresh={refresh} />
+                        <LiveStatus latest={freshness.latest} now={now} feedDelayed={freshness.feedDelayed} resting={freshness.resting} error={error} isRefreshing={isRefreshing} onRefresh={refresh} />
                     </div>
                 </div>
                 <button type="button" onClick={() => toggleFav(ride.id)} aria-pressed={saved} className="lm-btn">
@@ -184,7 +184,7 @@ export default function RideDetailClient({ rideId, initialData }: RideDetailClie
                             {trend && trend.dir !== "flat" && (
                                 <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
                                     <ArrowIcon rot={trend.rot} color={trend.color} />
-                                    <span><b style={{ color: trend.color }}>{trend.label}</b> than half an hour ago.</span>
+                                    <span><b style={{ color: trend.color }}>{trend.label}</b> from half an hour ago.</span>
                                 </span>
                             )}
                             {measured && (

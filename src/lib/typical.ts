@@ -244,29 +244,99 @@ export interface ForecastPoint {
 }
 
 /**
- * How quickly "today is running hot/cold" fades back to the usual curve, in
- * minutes. Chosen by walk-forward backtest (scripts/backtest-usual-forecast.ts).
+ * How slowly "today is running hot/cold" fades back to the usual curve: the
+ * share of today's offset still standing h minutes ahead is 1 / (1 + h / this).
+ * A long tail fits better than an exponential — a busy day is still somewhat
+ * busy four hours on. Chosen by walk-forward backtest
+ * (scripts/backtest-usual-forecast.ts).
  */
-export const ANOMALY_DECAY_MIN = 180;
+export const ANOMALY_DECAY_MIN = 250;
 
 /**
- * Widens the usual P25–P75 spread so the forecast band covers about half of
- * outcomes (it's a 50% band); calibrated by the same backtest.
+ * Half-life, in minutes, of the average that estimates today's offset from
+ * recent readings. A single posted wait is a noisy 5-minute step; the last
+ * hour or so says much more about how the day is running.
  */
-const BAND_SCALE = 1.35;
+export const ANOMALY_SMOOTHING_MIN = 40;
+
+/** How quickly the newest single reading gives way to the smoothed offset. */
+const RAW_FADE_MIN = 20;
+
+/** Readings older than this say nothing about the current offset. */
+const RECENT_WINDOW_MIN = 240;
+
+/**
+ * Half-width of the forecast band as a share of the usual P25–P75 spread for
+ * the target slot. The backtest's forecast errors have an interquartile range
+ * of roughly 0.8x that spread at +30 min, growing to 1.0x at +4 h, so this
+ * makes the band hold about half of outcomes at every horizon.
+ */
+function bandShare(horizonMin: number): number {
+    const far = Math.sqrt(Math.min(horizonMin, 240) / 240);
+    const near = Math.sqrt(Math.min(1, horizonMin / 30));
+    return (0.33 + 0.17 * far) * near;
+}
+/** Posted waits move in 5-minute steps, so the band never gets tighter than this. */
+const BAND_FLOOR_MIN = 3;
+
+export function anomalyKeep(horizonMin: number, decayMin: number = ANOMALY_DECAY_MIN): number {
+    return 1 / (1 + horizonMin / decayMin);
+}
+
+/**
+ * Today's offset from usual, averaged over recent operating readings with
+ * exponentially fading weights (the live reading counts fully). Falls back to
+ * the live reading alone when there is no usable history.
+ */
+export function smoothedAnomaly(
+    profile: TypicalProfile,
+    now: Date,
+    currentWait: number,
+    recent: RideHistoryEntry[] | null | undefined,
+    smoothingMin: number = ANOMALY_SMOOTHING_MIN,
+): number | null {
+    const usualNow = typicalAt(profile, now);
+    if (!usualNow) return null;
+    let sum = currentWait - usualNow.p50;
+    let weight = 1;
+    if (smoothingMin > 0) {
+        const nowMs = now.getTime();
+        for (const h of recent ?? []) {
+            if (h.waitTime === null || h.waitTime === undefined) continue;
+            if (h.status !== undefined && h.status !== "OPERATING") continue;
+            const t = Date.parse(h.snapshotTime);
+            const ageMin = (nowMs - t) / 60000;
+            if (!(ageMin > 0) || ageMin > RECENT_WINDOW_MIN) continue;
+            const usual = typicalAt(profile, new Date(t));
+            if (!usual) continue;
+            const w = Math.pow(0.5, ageMin / smoothingMin);
+            sum += w * (h.waitTime - usual.p50);
+            weight += w;
+        }
+    }
+    return sum / weight;
+}
 
 export interface PatternForecastOptions {
     stepMin?: number;
     maxHorizonMin?: number;
     decayMin?: number;
+    /** Today's readings so far (any order); used to smooth the anchor. */
+    recent?: RideHistoryEntry[] | null;
+    /** Half-life of the smoothing; 0 anchors on the live reading alone. */
+    smoothingMin?: number;
+    /** A precomputed `smoothedAnomaly`, to avoid recomputing it per call. */
+    anomaly?: number;
 }
 
 /**
- * Forecast from the usual curve, anchored on the live wait: today's offset from
- * usual is carried forward and decays with the horizon, so the near term stays
- * close to what's posted now and the far term returns to the usual shape. The
- * band is the usual P25–P75 spread, widening from zero as the anchor fades.
- * Stops where the ride is usually closed.
+ * Forecast from the usual curve, anchored on how today is running: the offset
+ * from usual (smoothed over recent readings) is carried forward and fades with
+ * the horizon, so the near term stays close to what's posted now and the far
+ * term returns to the usual shape. The very next points lean on the live
+ * reading itself so the line starts where the posted wait is. The band is a
+ * 50% range sized from the usual spread (see bandShare). Stops where the ride is
+ * usually closed.
  */
 export function patternForecast(
     profile: TypicalProfile | null | undefined,
@@ -280,26 +350,24 @@ export function patternForecast(
     const step = opts.stepMin ?? 15;
     const maxH = opts.maxHorizonMin ?? 240;
     const decay = opts.decayMin ?? ANOMALY_DECAY_MIN;
-    const anomaly = currentWait - usualNow.p50;
+    const raw = currentWait - usualNow.p50;
+    const smooth = opts.anomaly ?? smoothedAnomaly(profile, now, currentWait, opts.recent, opts.smoothingMin) ?? raw;
 
     const out: ForecastPoint[] = [];
     for (let h = step; h <= maxH; h += step) {
         const at = new Date(now.getTime() + h * 60000);
         const cell = typicalAt(profile, at);
         if (!cell) break;
-        const keep = Math.exp(-h / decay);
+        const keep = anomalyKeep(h, decay);
+        const anomaly = smooth + (raw - smooth) * Math.exp(-h / RAW_FADE_MIN);
         const wait = Math.max(0, cell.p50 + anomaly * keep);
-        const spread = BAND_SCALE * (1 - keep);
-        // Never narrower than one posted step (5 min) once we're past the first hour.
-        const floor = Math.min(5, h / 6);
-        const down = Math.max((cell.p50 - cell.p25) * spread, floor);
-        const up = Math.max((cell.p75 - cell.p50) * spread, floor);
+        const half = Math.max((cell.p75 - cell.p25) * bandShare(h), BAND_FLOOR_MIN * Math.min(1, h / 30));
         out.push({
             time: at.toISOString(),
             horizonMin: h,
             wait: round1(wait),
-            lower: round1(Math.max(0, wait - down)),
-            upper: round1(wait + up),
+            lower: round1(Math.max(0, wait - half)),
+            upper: round1(wait + half),
         });
     }
     return out;
@@ -341,8 +409,10 @@ export interface RideAdvice {
     kind: "wait" | "go" | "steady";
     title: string;
     detail: string;
-    /** When to ride instead, for kind "wait". */
+    /** When to ride instead (kind "wait") or when the peak lands (kind "go"). */
     at?: string;
+    /** The wait expected at `at`, at posted-wait precision. */
+    wait?: number;
 }
 
 /**
@@ -361,6 +431,7 @@ export function rideAdvice(points: ForecastPoint[], currentWait: number | null |
             title: "Better later",
             detail: `Should ease to about ${roundToPostedStep(best.wait)} min — roughly ${roundToPostedStep(best.saves)} min shorter than now.`,
             at: best.time,
+            wait: roundToPostedStep(best.wait),
         };
     }
 
@@ -377,6 +448,7 @@ export function rideAdvice(points: ForecastPoint[], currentWait: number | null |
                 title: "Go now",
                 detail: `Likely to climb to about ${roundToPostedStep(peak.wait)} min.`,
                 at: peak.time,
+                wait: roundToPostedStep(peak.wait),
             };
         }
     }
@@ -396,9 +468,34 @@ export function rideAdvice(points: ForecastPoint[], currentWait: number | null |
         };
     }
 
+    // Likewise a slow build that never clears the "go now" gate: don't call it flat.
+    let high: ForecastPoint | null = null;
+    for (const p of points) if (!high || p.wait > high.wait) high = p;
+    if (high && high.wait - currentWait >= 10) {
+        return {
+            kind: "steady",
+            title: "No better window ahead",
+            detail: "If anything the line is more likely to build than to ease from here, so now is as good a time as any.",
+        };
+    }
+
     return {
         kind: "steady",
         title: "No better window ahead",
         detail: "The line should stay close to this for the next few hours.",
     };
+}
+
+/**
+ * The one-line outlook for a ride from the pattern forecast: its usual curve
+ * shifted by how today has been running (`recent` = today's readings so far).
+ * Null when there is no profile, no live wait, or the ride is about to close.
+ */
+export function rideOutlook(
+    profile: TypicalProfile | null | undefined,
+    now: Date,
+    currentWait: number | null | undefined,
+    recent?: RideHistoryEntry[] | null,
+): RideAdvice | null {
+    return rideAdvice(patternForecast(profile, now, currentWait, { recent }), currentWait);
 }
