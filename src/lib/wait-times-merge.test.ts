@@ -37,6 +37,16 @@ describe("normalizeResponse", () => {
         expect(out.attractionAtlas).toEqual([]);
         expect(out.groupedRidesHistory.a).toHaveLength(1);
     });
+
+    it("reads a running ride's 0-minute wait as none posted, live and in history", () => {
+        const out = normalizeResponse(response({
+            liveWaitTime: [live("a", 0, 1), live("b", 5, 1), live("c", 0, 1, "CLOSED")],
+            groupedRidesHistory: { a: [hist(0, 10), hist(30, 5)] },
+        }));
+        expect(out.liveWaitTime.map((l) => l.waitTime)).toEqual([null, 5, 0]);
+        expect(out.groupedRidesHistory.a.map((h) => h.waitTime)).toEqual([null, 30]);
+        expect(out.groupedRidesHistory.a[0].status).toBe("OPERATING");
+    });
 });
 
 describe("mergeWaitTimesData", () => {

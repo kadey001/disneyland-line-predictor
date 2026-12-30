@@ -81,8 +81,9 @@ export default function RootLayout({
               {children}
             </main>
             <Footer />
-            {process.env.NODE_ENV === 'production' && <Analytics />}
-            {process.env.NODE_ENV === 'production' && <SpeedInsights />}
+            {/* Their scripts are served by Vercel itself (/_vercel/…) and 404 on any other host. */}
+            {process.env.VERCEL && process.env.NODE_ENV === 'production' && <Analytics />}
+            {process.env.VERCEL && process.env.NODE_ENV === 'production' && <SpeedInsights />}
           </ThemeProvider>
         </ErrorBoundaryWrapper>
       </body>

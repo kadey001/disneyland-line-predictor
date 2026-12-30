@@ -3,12 +3,6 @@ import { RideCardSkeleton } from "@/components/ride-card";
 
 /** Loading placeholders that hold each screen's layout while its data arrives. */
 
-const SHELL: React.CSSProperties = {
-    width: "min(1180px,100%)",
-    margin: "0 auto",
-    padding: "clamp(22px,3.4vh,38px) clamp(16px,3vw,30px) clamp(60px,8vh,90px)",
-};
-
 export function GridSkeleton() {
     return (
         <section className="br" aria-busy="true" aria-label="Loading wait times">

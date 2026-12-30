@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cn, formatDateToChartAxis, getPacificHour } from "./utils";
+import { formatDateToChartAxis, getPacificHour } from "./utils";
 
 describe("getPacificHour", () => {
     it("handles standard time (PST, UTC-8)", () => {
@@ -47,12 +47,5 @@ describe("formatDateToChartAxis", () => {
         expect(s).toMatch(/^10:00\s?AM$/);
         const t = formatDateToChartAxis(new Date("2026-07-16T03:05:00Z"));
         expect(t).toMatch(/^8:05\s?PM$/);
-    });
-});
-
-describe("cn", () => {
-    it("merges conditional classes and resolves tailwind conflicts", () => {
-        expect(cn("p-2", false && "hidden", "p-4")).toBe("p-4");
-        expect(cn("text-sm", undefined, "font-bold")).toBe("text-sm font-bold");
     });
 });

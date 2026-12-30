@@ -11,18 +11,9 @@
   --ld-chart-h: clamp(236px, 30vw, 340px);
 }
 
-/* The day palette's status and faint-ink colours are too light for text on
-   these near-white panels. Same hues, deep enough for 4.5:1. */
+/* Gold deep enough to read as a chart line on the day theme's near-white panels. */
 :root:not(.dark) .ld {
-  --open: #14724e;
-  --mod: #865a05;
-  --busy: #b93c13;
-  --down: #56627c;
-  --ink-3: #55617f;
   --ld-line: #a36d12;
-}
-.dark .ld {
-  --ink-3: #a99dcb;
 }
 
 .ld-stroke {
@@ -89,9 +80,6 @@
   letter-spacing: -0.4px;
 }
 .ld-live { display: flex; align-items: center; margin: 6px 0 14px; min-height: 36px; }
-/* The refresh control looks 32px but answers to a 44px tap. */
-.ld-live .lm-icon-btn { position: relative; }
-.ld-live .lm-icon-btn::after { content: ""; position: absolute; inset: -7px; border-radius: 50%; }
 
 /* --- Panels ------------------------------------------------------------- */
 
@@ -332,6 +320,13 @@
 .ld-usual-table thead th { font-weight: 800; color: var(--ink); }
 .ld-usual-table tbody th { font-weight: 600; color: var(--ink-3); }
 .ld-usual-table td b { color: var(--ink); white-space: nowrap; }
+/* Two data columns don't fit beside the row labels on the narrowest phones
+   unless the times are allowed to wrap. */
+@media (max-width: 360px) {
+  .ld-usual-table { font-size: 13.5px; }
+  .ld-usual-table th, .ld-usual-table td { padding-right: 8px; }
+  .ld-usual-table .ld-nowrap { white-space: normal; }
+}
 .ld-today { display: inline-block; margin-right: 8px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; color: var(--ink); background: var(--glow); }
 
 /* --- Loading ------------------------------------------------------------ */

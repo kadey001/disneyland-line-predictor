@@ -25,19 +25,33 @@ function sortHistory(entries: RideHistoryEntry[]): RideHistoryEntry[] {
         .sort((a, b) => time(a.snapshotTime) - time(b.snapshotTime));
 }
 
-/** Strips cache metadata and returns history sorted oldest→newest per ride. */
+/**
+ * A running ride recorded at 0 minutes has no wait posted. The source feed
+ * sends null for a ride that is open with nothing on its sign (common in the
+ * first minutes of the day) and the collector stores that null as 0; real
+ * walk-ons are posted as 5. Left as 0, such a ride tops the "shortest wait"
+ * lists and drags its usual-wait profile down, so it is read as "no number".
+ */
+function postedWait<T extends { waitTime: number | null; status?: string }>(entry: T): T {
+    return entry.waitTime === 0 && entry.status === "OPERATING" ? { ...entry, waitTime: null } : entry;
+}
+
+/**
+ * Strips cache metadata, returns history sorted oldest→newest per ride, and
+ * reads a running ride's 0-minute wait as "none posted" (see postedWait).
+ */
 export function normalizeResponse(raw: RawWaitTimesResponse): WaitTimesResponse {
     const { _cachedAt, _fromCache, _cacheSource, ...data } = raw;
     void _cachedAt; void _fromCache; void _cacheSource;
 
     const groupedRidesHistory: WaitTimesResponse["groupedRidesHistory"] = {};
     for (const [rideId, entries] of Object.entries(data.groupedRidesHistory ?? {})) {
-        groupedRidesHistory[rideId] = sortHistory(entries ?? []);
+        groupedRidesHistory[rideId] = sortHistory(entries ?? []).map(postedWait);
     }
 
     return {
         ...data,
-        liveWaitTime: data.liveWaitTime ?? [],
+        liveWaitTime: (data.liveWaitTime ?? []).map(postedWait),
         attractionAtlas: data.attractionAtlas ?? [],
         groupedRidesHistory,
     };

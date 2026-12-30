@@ -11,7 +11,8 @@ interface TypicalResponse {
 
 // Profiles change once a day, so one fetch per page session is plenty. Kept at
 // module scope so navigating between the grid and a ride reuses what's loaded.
-const loaded: TypicalProfiles = {};
+// Replaced, never mutated, when more arrive: callers memoise on its identity.
+let loaded: TypicalProfiles = {};
 let allLoaded = false;
 const pending = new Map<string, Promise<void>>();
 // Requests that have finished, successfully or not ("*" = the all-rides one).
@@ -46,7 +47,7 @@ function load(rideId?: string): Promise<void> {
         .then(async (response) => {
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const body = (await response.json()) as TypicalResponse;
-            Object.assign(loaded, body.profiles ?? {});
+            loaded = { ...loaded, ...(body.profiles ?? {}) };
             if (rideId) return;
             if ((body.pending ?? 0) > 0) retryAllLater();
             else allLoaded = true;
