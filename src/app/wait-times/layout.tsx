@@ -1,4 +1,6 @@
 import { Suspense } from "react";
+// Also here so the loading skeleton is styled before the grid's own code arrives.
+import "@/styles/browse.css";
 import { GridSkeleton } from "@/components/skeletons";
 
 export default function WaitTimesLayout({ children }: Readonly<{ children: React.ReactNode }>) {

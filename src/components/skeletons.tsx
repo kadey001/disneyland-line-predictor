@@ -10,17 +10,13 @@ const SHELL: React.CSSProperties = {
 
 export function GridSkeleton() {
     return (
-        <section style={SHELL} aria-busy="true" aria-label="Loading wait times">
-            <div className="lm-skeleton" style={{ width: "min(420px,80%)", height: 44, marginBottom: 12 }} />
-            <div className="lm-skeleton" style={{ width: "min(300px,60%)", height: 18, marginBottom: 24 }} />
-            <div className="lm-skeleton" style={{ width: "100%", height: 48, borderRadius: 14, marginBottom: 14 }} />
-            <div style={{ display: "flex", gap: 8, marginBottom: 20 }}>
-                {[104, 128, 168].map((w) => (
-                    <div key={w} className="lm-skeleton" style={{ width: w, height: 40, borderRadius: 999, flex: "none" }} />
-                ))}
-            </div>
-            <div style={{ display: "grid", gap: "clamp(12px,1.6vw,17px)", gridTemplateColumns: "repeat(auto-fill,minmax(min(100%,272px),1fr))" }}>
-                {Array.from({ length: 9 }, (_, i) => <RideCardSkeleton key={i} />)}
+        <section className="br" aria-busy="true" aria-label="Loading wait times">
+            <div className="lm-skeleton" style={{ width: "min(420px,80%)", height: 36, marginBottom: 10 }} />
+            <div className="lm-skeleton" style={{ width: "min(300px,60%)", height: 18, marginBottom: 58 }} />
+            <div className="lm-skeleton" style={{ height: 48, borderRadius: 14, marginBottom: 8 }} />
+            <div className="lm-skeleton" style={{ height: 56, borderRadius: 18, marginBottom: 12 }} />
+            <div className="br-grid" data-view="auto">
+                {Array.from({ length: 12 }, (_, i) => <RideCardSkeleton key={i} />)}
             </div>
         </section>
     );
