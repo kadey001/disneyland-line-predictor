@@ -1,88 +1,29 @@
 import { NextResponse } from 'next/server';
-import { config } from '@/lib/config';
-import { fetchWithRetry } from '@/lib/fetch-with-retry';
-import { THEME_PARKS_WIKI_API_BASE_URL } from '@/lib/constants';
+import { rateLimited } from '@/lib/api-response';
+import { loadWaitTimes } from '@/lib/wait-times-server';
+
+export const dynamic = 'force-dynamic';
+
+const PROBE_TIMEOUT_MS = 3_000;
 
 /**
- * Simplified health check endpoint
- * Reports environment status and optionally tests API connectivity
+ * Health check. By default it answers "this server is up" and nothing else: it
+ * is public, so it doesn't describe the configuration. With
+ * HEALTH_CHECK_APIS=true it also reports (503 if not) whether live data can be
+ * loaded, through the shared cache so polling it can't load the upstream.
  */
-export async function GET() {
-    try {
-        const healthStatus = {
-            status: 'healthy',
-            timestamp: new Date().toISOString(),
-            environment: config.NODE_ENV,
-            version: process.env.npm_package_version || 'unknown',
-            // Only gate health on services this app actually depends on. The Next
-            // app talks to the wait-times API, not the database directly, so a
-            // missing DATABASE_URL must not flip the whole app to "unhealthy".
-            checks: {
-                environment: true,
-                waitTimesApi: !!config.WAIT_TIMES_API_URL,
-                themeParksWikiApi: !!THEME_PARKS_WIKI_API_BASE_URL
-            },
-            config: {
-                waitTimesApiUrl: config.WAIT_TIMES_API_URL,
-                hasDatabaseUrl: !!config.DATABASE_URL, // informational only
-                hasNextAuthSecret: !!config.NEXTAUTH_SECRET,
-                hasNextAuthUrl: !!config.NEXTAUTH_URL,
-                hasThemeParksWikiApi: !!THEME_PARKS_WIKI_API_BASE_URL
-            }
-        };
+export async function GET(request: Request) {
+    const limited = rateLimited(request);
+    if (limited) return limited;
 
-        // Optional: Test API connectivity (enable with HEALTH_CHECK_APIS=true)
-        if (process.env.HEALTH_CHECK_APIS === 'true') {
-            const apiChecks = await Promise.allSettled([
-                fetchWithRetry(config.WAIT_TIMES_API_URL + '/health', {
-                    method: 'HEAD',
-                    timeoutMs: 3000, // Shorter timeout for health checks
-                    maxRetries: 0, // No retries for health checks to avoid socket buildup
-                    initialDelayMs: 200
-                }).catch(error => {
-                    // Handle socket errors gracefully in health checks
-                    if (error?.cause?.code === 'UND_ERR_SOCKET') {
-                        console.warn('Socket error in health check - treating as unhealthy');
-                        return new Response('Socket Error', { status: 503 });
-                    }
-                    throw error;
-                }),
-                fetchWithRetry(THEME_PARKS_WIKI_API_BASE_URL + '/destinations', {
-                    method: 'HEAD',
-                    timeoutMs: 3000,
-                    maxRetries: 0,
-                    initialDelayMs: 200
-                }).catch(error => {
-                    if (error?.cause?.code === 'UND_ERR_SOCKET') {
-                        console.warn('Socket error in health check - treating as unhealthy');
-                        return new Response('Socket Error', { status: 503 });
-                    }
-                    throw error;
-                }),
-            ]);
-
-            healthStatus.checks.waitTimesApi = apiChecks[0].status === 'fulfilled' &&
-                (apiChecks[0].value as Response).ok;
-            healthStatus.checks.themeParksWikiApi = apiChecks[1].status === 'fulfilled' &&
-                (apiChecks[1].value as Response).ok;
-        }
-
-        const allChecksPass = Object.values(healthStatus.checks).every(check => check === true);
-
-        return NextResponse.json(
-            healthStatus,
-            { status: allChecksPass ? 200 : 503 }
-        );
-
-    } catch (error) {
-        return NextResponse.json(
-            {
-                status: 'unhealthy',
-                timestamp: new Date().toISOString(),
-                error: 'Health check failed',
-                details: error instanceof Error ? error.message : 'Unknown error',
-            },
-            { status: 500 }
-        );
+    const checks: Record<string, boolean> = {};
+    if (process.env.HEALTH_CHECK_APIS === 'true') {
+        checks.waitTimesApi = await loadWaitTimes({}, PROBE_TIMEOUT_MS).then((r) => !r.stale, () => false);
     }
+    const healthy = Object.values(checks).every(Boolean);
+
+    return NextResponse.json(
+        { status: healthy ? 'healthy' : 'unhealthy', timestamp: new Date().toISOString(), checks },
+        { status: healthy ? 200 : 503, headers: { 'Cache-Control': 'no-store' } },
+    );
 }

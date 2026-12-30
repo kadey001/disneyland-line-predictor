@@ -8,6 +8,7 @@ import SkyBackground from "@/components/sky-background";
 import { Analytics } from "@vercel/analytics/next"
 import { SpeedInsights } from "@vercel/speed-insights/next"
 import { ErrorBoundaryWrapper } from "@/components/error-boundary-wrapper";
+import { SITE_DESCRIPTION, SITE_NAME, SITE_THEME_COLOR, SITE_TITLE, getSiteUrl, jsonLd } from "@/lib/site";
 
 // Fonts are bundled (variable woff2, SIL Open Font License — see ./fonts)
 // rather than fetched from Google at build time, so a build or dev start never
@@ -28,26 +29,37 @@ const mulish = localFont({
   fallback: ["ui-sans-serif", "system-ui", "sans-serif"],
 });
 
-const DESCRIPTION = "Less waiting, more wonder. Live ride wait times, what's usual for this hour, and where each line is heading next.";
+const siteUrl = getSiteUrl();
 
 export const metadata: Metadata = {
-  title: { default: "Line Magic — Live Wait Times", template: "%s · Line Magic" },
-  description: DESCRIPTION,
-  applicationName: "Line Magic",
-  openGraph: {
-    title: "Line Magic — Live Wait Times",
-    description: DESCRIPTION,
-    siteName: "Line Magic",
-    type: "website",
-  },
+  ...(siteUrl && {
+    metadataBase: siteUrl,
+    // "./" resolves to each page's own path, without its query string, so
+    // filtered views of the grid all point search engines at the one page.
+    alternates: { canonical: "./" },
+  }),
+  title: { default: SITE_TITLE, template: `%s · ${SITE_NAME}` },
+  description: SITE_DESCRIPTION,
+  applicationName: SITE_NAME,
+  appleWebApp: { capable: true, title: SITE_NAME, statusBarStyle: "default" },
+  // Ids and wait numbers aren't phone numbers.
+  formatDetection: { telephone: false },
+  // No title or description here: each page's own are used for its share card.
+  openGraph: { siteName: SITE_NAME, type: "website", locale: "en_US", ...(siteUrl && { url: "./" }) },
+  twitter: { card: "summary_large_image" },
 };
 
 export const viewport: Viewport = {
-  themeColor: [
-    { media: "(prefers-color-scheme: dark)", color: "#13112e" },
-    { media: "(prefers-color-scheme: light)", color: "#a9daff" },
-  ],
+  // The site opens in its night theme whatever the device prefers.
+  themeColor: SITE_THEME_COLOR,
 };
+
+const websiteJsonLd = jsonLd({
+  "@type": "WebSite",
+  name: SITE_NAME,
+  description: SITE_DESCRIPTION,
+  ...(siteUrl && { url: siteUrl.href }),
+});
 
 export default function RootLayout({
   children,
@@ -59,6 +71,7 @@ export default function RootLayout({
       <body
         className={`${cormorant.variable} ${mulish.variable} antialiased min-h-screen flex flex-col`}
       >
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: websiteJsonLd }} />
         <ErrorBoundaryWrapper>
           <ThemeProvider>
             <a href="#main" className="lm-skip">Skip to content</a>

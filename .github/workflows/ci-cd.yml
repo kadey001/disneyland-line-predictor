@@ -2,21 +2,27 @@ name: CI/CD Pipeline
 
 on:
   push:
-    branches: [ master, main ]
+    branches: [ master, main, prediction-model ]
+  # Pull requests into any branch, so stacked and feature-branch PRs are checked too.
   pull_request:
-    branches: [ master, main ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  NODE_VERSION: '20'
+  NODE_VERSION: '22'
   GO_VERSION: '1.23'
-  DATABASE_URL: ${{ secrets.DATABASE_URL }}
-  WAIT_TIMES_API_URL: ${{ vars.WAIT_TIMES_API_URL }}
-  NEXTAUTH_SECRET: ${{ secrets.NEXTAUTH_SECRET }}
+  NEXT_TELEMETRY_DISABLED: '1'
 
 jobs:
   test-and-build:
     name: Test and Build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
     - name: Checkout code
@@ -36,8 +42,12 @@ jobs:
     - name: Install Node.js dependencies
       run: npm ci
 
+    # No `prisma generate`: the web app must build without the database client.
     - name: Run linting
       run: npm run lint
+
+    - name: Typecheck
+      run: npm run typecheck
 
     - name: Run unit tests
       run: npm test
@@ -57,24 +67,25 @@ jobs:
         go build -o /tmp/wait-times-api ./wait-times-api
         go build -o /tmp/live-data-collector ./live-data-collector-service
 
-    - name: Upload build artifacts
-      uses: actions/upload-artifact@v4
-      with:
-        name: build-artifacts
-        path: |
-          .next/
-          /tmp/wait-times-api
-          /tmp/live-data-collector
-        retention-days: 7
-
-  cleanup:
-    name: Cleanup
+  web-image:
+    name: Web production image
     runs-on: ubuntu-latest
-    if: always()
-    needs: [test-and-build]
+    timeout-minutes: 20
 
     steps:
-    - name: Cleanup artifacts
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Build the image
+      run: docker build -f Dockerfile.production -t web:ci .
+
+    - name: Start it and check it serves
       run: |
-        echo "Pipeline completed with status: ${{ job.status }}"
-        echo "Cleaning up temporary files..."
+        docker run -d --name web -p 3000:3000 web:ci
+        for path in /api/health /icons/icon-192.png /wait-times; do
+          curl -fsS --retry 10 --retry-delay 1 --retry-all-errors -o /dev/null "http://localhost:3000$path"
+        done
+
+    - name: Container logs
+      if: failure()
+      run: docker logs web

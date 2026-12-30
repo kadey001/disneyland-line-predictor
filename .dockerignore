@@ -1,114 +1,38 @@
-# Dependencies
-node_modules/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-.pnpm-debug.log*
-
-# Next.js
-.next/
-out/
-
-# Production build (for different build contexts)
-build/
-dist/
-
-# Environment files (all variants)
-.env*
-!.env.example
-
-# Logs
-logs
-*.log
-lerna-debug.log*
-
-# Runtime data
-pids
-*.pid
-*.seed
-*.pid.lock
-
-# Coverage directory used by tools like istanbul
-coverage/
-*.lcov
-
-# nyc test coverage
-.nyc_output
-
-# Dependency directories
-node_modules/
-
-# Optional npm cache directory
-.npm
-
-# Optional REPL history
-.node_repl_history
-
-# Output of 'npm pack'
-*.tgz
-
-# Yarn Integrity file
-.yarn-integrity
-
-# dotenv environment variables file
-.env
-.env.test
-.env.production
-
-# parcel-bundler cache (https://parceljs.org/)
-.cache
-.parcel-cache
-
-# Next.js build output
-.next
-
-# Nuxt.js build / generate output
-.nuxt
+# Dependencies and build output
+**/node_modules
+**/.next
+out
+build
 dist
+coverage
+.vercel
+*.tsbuildinfo
+*.tgz
+*.log
 
-# Gatsby files
-.cache/
-public
+# Environment files and secrets
+.env*
 
-# Storybook build outputs
-.out
-.storybook-out
+# Not part of the web app
+apps
+packages
+go-services
+ml
+terraform
+ride-data
+docs
+scripts
+*.dump
 
-# Temporary folders
-tmp/
-temp/
-
-# IDE
-.vscode/
-.idea/
-
-# OS
+# Repository and editor files
+.git
+.gitignore
+.github
+.vscode
+.idea
 .DS_Store
 Thumbs.db
-
-# Docker
+README.md
 Dockerfile*
 docker-compose*
 .dockerignore
-
-# Git
-.git
-.gitignore
-README.md
-
-# Terraform
-terraform/
-*.tf
-*.tfvars
-*.tfstate*
-
-# Scripts
-scripts/
-
-# Go services (not needed for Next.js build)
-go-services/
-
-# Development files
-.env.example
-docker-compose.yml
-eslint.config.mjs

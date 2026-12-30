@@ -24,6 +24,19 @@ const MAX_RETRIES = 25;
 let retries = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
+/** Asks for the all-rides set again shortly; after MAX_RETRIES it settles for what it has. */
+function retryAllLater(): void {
+    if (retries >= MAX_RETRIES) {
+        allLoaded = true;
+        return;
+    }
+    retries++;
+    retryTimer ??= setTimeout(() => {
+        retryTimer = null;
+        load();
+    }, RETRY_DELAY_MS);
+}
+
 function load(rideId?: string): Promise<void> {
     const key = rideId ?? "*";
     const existing = pending.get(key);
@@ -31,26 +44,16 @@ function load(rideId?: string): Promise<void> {
 
     const request = fetch(rideId ? `/api/typical?ride_id=${encodeURIComponent(rideId)}` : "/api/typical")
         .then(async (response) => {
-            if (!response.ok) return;
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const body = (await response.json()) as TypicalResponse;
             Object.assign(loaded, body.profiles ?? {});
-            if (!rideId) {
-                if ((body.pending ?? 0) > 0 && retries < MAX_RETRIES) {
-                    retries++;
-                    if (!retryTimer) {
-                        retryTimer = setTimeout(() => {
-                            retryTimer = null;
-                            load();
-                        }, RETRY_DELAY_MS);
-                    }
-                } else {
-                    allLoaded = true;
-                }
-            }
-            subscribers.forEach((notify) => notify());
+            if (rideId) return;
+            if ((body.pending ?? 0) > 0) retryAllLater();
+            else allLoaded = true;
         })
         .catch(() => {
             // "Usual" context is an enhancement: without it the page still works.
+            if (!rideId) retryAllLater();
         })
         .finally(() => {
             pending.delete(key);

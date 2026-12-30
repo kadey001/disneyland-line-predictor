@@ -42,9 +42,23 @@ through two small server routes that add caching, validation and rate limiting:
 
 | Route | Purpose |
 |---|---|
-| `GET /api/ride-wait-times[?ride_id=…][&window_hours=…]` | Live waits + recent history (60 s server cache) |
-| `GET /api/typical[?ride_id=…]` | Usual-wait profiles built from four weeks of history (6 h server cache) |
-| `GET /api/health` | Environment / dependency status |
+| `GET /api/ride-wait-times[?ride_id=…][&window_hours=…]` | Live waits + recent history (60 s server cache; the last good snapshot stands in for up to 15 min if the upstream fails) |
+| `GET /api/typical[?ride_id=…]` | Usual-wait profiles built from four weeks of history (once per ride per park day) |
+| `GET /api/health` | Liveness; with `HEALTH_CHECK_APIS=true`, also whether live data loads |
+
+Errors are always `{ "error": "…" }` with a matching status, and are never cached.
+
+Where things live in `src/`:
+
+| Path | What |
+|---|---|
+| `app/` | Pages, API routes, and metadata files (`sitemap.ts`, `robots.ts`, `manifest.ts`, `opengraph-image.tsx`, icons) |
+| `components/` | UI; `ui/chart.tsx` is the one shadcn primitive in use |
+| `hooks/` | Client state: live polling, usual-wait profiles, saved rides |
+| `lib/wait-times-server.ts`, `lib/typical-server.ts` | Server-side data access and caching |
+| `lib/typical.ts`, `lib/ride-list.ts`, `lib/wait-format.ts` | Pure logic behind what the pages say |
+| `lib/site.ts`, `lib/security-headers.ts` | Site identity and URL; response headers and CSP |
+| `middleware.ts` | CORS allowlist for `/api/*` |
 
 ### Forecasts
 
@@ -94,9 +108,17 @@ it elsewhere, create `.env.local`:
 
 ```env
 WAIT_TIMES_API_URL="http://localhost:8080"
-# Origins allowed to call /api/* cross-origin (the app itself is same-origin).
-ALLOWED_ORIGINS="http://localhost:3000"
 ```
+
+Every setting is optional and described in `.env.example`:
+
+| Variable | Purpose | Default |
+|---|---|---|
+| `WAIT_TIMES_API_URL` | Go wait-times API | the deployed service |
+| `SITE_URL` | Public address, for canonical links, the sitemap and share images | Vercel's production domain, when on Vercel |
+| `ALLOWED_ORIGINS` | Other origins that may call `/api/*` | none in production |
+| `TRUSTED_PROXY_HOPS` | Proxies in front of the app, for rate limiting | `1` |
+| `HEALTH_CHECK_APIS` | Make `/api/health` check live data | off |
 
 ### Full stack (Go services + PostgreSQL)
 
@@ -115,7 +137,7 @@ collector (8081) and PostgreSQL. `DATABASE_URL` is needed only for these.
 |---|---|
 | `npm run dev` / `build` / `start` | Next.js dev server / production build / serve |
 | `npm test` | Vitest: web (`src/`) and `packages/shared` suites |
-| `npm run lint` | ESLint |
+| `npm run lint` / `typecheck` | ESLint / TypeScript (web app, then `scripts/`) |
 | `npm run backtest:usual` | Walk-forward backtest of the pattern forecast |
 | `npm run prisma:migrate` / `prisma:studio` | Database migrations / browser |
 | `npm run docker:up` / `docker:down` / `docker:logs` | Local service stack |
@@ -133,7 +155,9 @@ Go services: `cd go-services && go test ./...`. Mobile: see `apps/mobile/README.
 
 ## Deployment
 
-- **Web**: Vercel (or the standalone Docker image, `Dockerfile.production`)
+- **Web**: Vercel, or the standalone Docker image (`Dockerfile.production`).
+  Outside Vercel, set `SITE_URL` as a build argument and at run time; without it
+  the site works but publishes no canonical links and an empty sitemap.
 - **Go services**: Google Cloud Run
 - **Database**: Cloud SQL (PostgreSQL)
 

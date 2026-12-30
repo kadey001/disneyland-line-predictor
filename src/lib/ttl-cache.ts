@@ -1,156 +1,80 @@
-// TTL Cache implementation with automatic cleanup and expiration
-interface CacheEntry<T> {
+export interface CacheEntry<T> {
     data: T;
     timestamp: number;
     expiresAt: number;
 }
 
+export interface TTLCacheOptions {
+    /** How long past expiry an entry stays readable through `getStale`. */
+    graceMs?: number;
+    /** Oldest-written entries are evicted beyond this many. */
+    maxEntries?: number;
+}
+
+const SWEEP_INTERVAL_MS = 60 * 1000;
+
+/** In-memory cache with a fixed TTL, a size cap and an optional stale-grace period. */
 export class TTLCache<T> {
-    private cache = new Map<string, CacheEntry<T>>();
-    private readonly ttl: number;
-    // ReturnType keeps this portable across DOM (number) and Node (Timeout) libs.
-    private cleanupInterval: ReturnType<typeof setInterval> | null = null;
-    private cleanupHandlersAttached = false;
-    private exitListener?: () => void;
-    private sigintListener?: () => void;
-    private sigtermListener?: () => void;
+    private readonly entries = new Map<string, CacheEntry<T>>();
+    private readonly graceMs: number;
+    private readonly maxEntries: number;
+    private sweepTimer: ReturnType<typeof setInterval> | null;
 
-    constructor(ttlMs: number = 5 * 60 * 1000) { // Default 5 minutes
-        this.ttl = ttlMs;
-        this.startPeriodicCleanup();
-        this.attachProcessCleanupHandlers();
+    constructor(private readonly ttlMs: number, { graceMs = 0, maxEntries = 500 }: TTLCacheOptions = {}) {
+        this.graceMs = graceMs;
+        this.maxEntries = maxEntries;
+        this.sweepTimer = setInterval(() => this.sweep(), SWEEP_INTERVAL_MS);
+        // Never keep the process alive just to sweep (setInterval is a number in the DOM lib).
+        (this.sweepTimer as { unref?: () => void }).unref?.();
     }
 
-    private attachProcessCleanupHandlers() {
-        if (this.cleanupHandlersAttached) return;
-        this.cleanupHandlersAttached = true;
-
-        // Store listener references for cleanup
-        this.exitListener = () => {
-            this.destroy();
-        };
-
-        this.sigintListener = () => {
-            this.destroy();
-        };
-
-        this.sigtermListener = () => {
-            this.destroy();
-        };
-
-        // Attach listeners
-        process.on('exit', this.exitListener);
-        process.on('SIGINT', this.sigintListener);
-        process.on('SIGTERM', this.sigtermListener);
-    }
-
-    private removeProcessCleanupHandlers() {
-        if (!this.cleanupHandlersAttached) return;
-
-        // Remove listeners using stored references
-        if (this.exitListener) {
-            process.removeListener('exit', this.exitListener);
-            this.exitListener = undefined;
-        }
-
-        if (this.sigintListener) {
-            process.removeListener('SIGINT', this.sigintListener);
-            this.sigintListener = undefined;
-        }
-
-        if (this.sigtermListener) {
-            process.removeListener('SIGTERM', this.sigtermListener);
-            this.sigtermListener = undefined;
-        }
-
-        this.cleanupHandlersAttached = false;
-    }
-
-    private startPeriodicCleanup() {
-        // Clean up expired entries every minute
-        this.cleanupInterval = setInterval(() => {
-            this.cleanup();
-        }, 60 * 1000);
-    }
-
-    private cleanup() {
+    private sweep(): void {
         const now = Date.now();
-        const keysToDelete: string[] = [];
-
-        for (const [key, entry] of this.cache.entries()) {
-            if (now > entry.expiresAt) {
-                keysToDelete.push(key);
-            }
-        }
-
-        keysToDelete.forEach(key => {
-            this.cache.delete(key);
-            console.log(`Cleaned up expired cache entry: ${key}`);
-        });
-
-        if (keysToDelete.length > 0) {
-            console.log(`Cache cleanup: removed ${keysToDelete.length} expired entries`);
+        for (const [key, entry] of this.entries) {
+            if (now > entry.expiresAt + this.graceMs) this.entries.delete(key);
         }
     }
 
+    /** The entry, if it is still within its TTL. */
     get(key: string): CacheEntry<T> | undefined {
-        const entry = this.cache.get(key);
-        if (!entry) return undefined;
+        const entry = this.getStale(key);
+        return entry && Date.now() <= entry.expiresAt ? entry : undefined;
+    }
 
-        const now = Date.now();
-        if (now > entry.expiresAt) {
-            // Entry expired, remove it
-            this.cache.delete(key);
-            console.log(`Removed expired cache entry: ${key}`);
+    /** The entry even if expired, as long as it is within the grace period. */
+    getStale(key: string): CacheEntry<T> | undefined {
+        const entry = this.entries.get(key);
+        if (!entry) return undefined;
+        if (Date.now() > entry.expiresAt + this.graceMs) {
+            this.entries.delete(key);
             return undefined;
         }
-
         return entry;
     }
 
-    set(key: string, data: T): void {
+    set(key: string, data: T): CacheEntry<T> {
         const now = Date.now();
-        const entry: CacheEntry<T> = {
-            data,
-            timestamp: now,
-            expiresAt: now + this.ttl
-        };
-
-        this.cache.set(key, entry);
-        console.log(`Cached data for key: ${key}, expires at: ${new Date(entry.expiresAt).toISOString()}`);
+        const entry = { data, timestamp: now, expiresAt: now + this.ttlMs };
+        // Re-inserting moves the key to the end, so the first key is the oldest write.
+        this.entries.delete(key);
+        this.entries.set(key, entry);
+        if (this.entries.size > this.maxEntries) {
+            this.entries.delete(this.entries.keys().next().value as string);
+        }
+        return entry;
     }
 
     clear(): void {
-        this.cache.clear();
-        console.log('Cache cleared');
+        this.entries.clear();
     }
 
     size(): number {
-        return this.cache.size;
+        return this.entries.size;
     }
 
     destroy(): void {
-        // Remove process listeners first
-        this.removeProcessCleanupHandlers();
-
-        // Clear periodic cleanup
-        if (this.cleanupInterval) {
-            clearInterval(this.cleanupInterval);
-            this.cleanupInterval = null;
-        }
-
-        // Clear cache
-        this.cache.clear();
-
-        console.log('TTLCache destroyed and cleaned up');
-    }
-
-    // Add statistics method for debugging
-    stats(): { size: number; entries: string[] } {
-        const entries = Array.from(this.cache.keys());
-        return {
-            size: this.cache.size,
-            entries
-        };
+        if (this.sweepTimer) clearInterval(this.sweepTimer);
+        this.sweepTimer = null;
+        this.entries.clear();
     }
 }

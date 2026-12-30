@@ -1,3 +1,4 @@
+import { unstable_cache } from "next/cache";
 import { pacificParts } from "./pacific-time";
 import { buildTypicalProfile, type TypicalProfile, type TypicalProfiles } from "./typical";
 import { fetchUpstream, loadWaitTimes } from "./wait-times-server";
@@ -13,7 +14,10 @@ import { fetchUpstream, loadWaitTimes } from "./wait-times-server";
  *     (it changes by one day in 28);
  *   - the all-rides call returns whatever is ready within a time budget and
  *     reports how many are still building, so the client can ask again;
- *   - builds run through one small queue, however many requests ask for them.
+ *   - builds run through one small queue, however many requests ask for them;
+ *   - finished profiles also go to Next's Data Cache, so on a serverless host a
+ *     new instance (or a restarted server) reads them back instead of repeating
+ *     every history query.
  */
 
 export const TYPICAL_WINDOW_DAYS = 28;
@@ -61,18 +65,43 @@ function isFresh(entry: Entry | undefined, todayKey: string, nowMs: number): boo
     return !!entry && entry.dayKey === todayKey && nowMs - entry.builtAt < TYPICAL_CACHE_TTL_MS;
 }
 
+/** Carries a profile past the durable cache without storing it. */
+class EmptyProfile extends Error {
+    constructor(readonly profile: TypicalProfile) {
+        super("No history for this ride");
+    }
+}
+
+/**
+ * Builds one profile, or reads it back if any instance already built it for
+ * this park day. The day is part of the key, so unlike live waits a stored copy
+ * can't be served as something it isn't. An empty profile is not stored: it may
+ * just be an upstream gap, and would otherwise stick for the day.
+ */
+const buildProfile = unstable_cache(
+    async (rideId: string, todayKey: string): Promise<TypicalProfile> => {
+        const data = await fetchUpstream({ rideId, windowHours: TYPICAL_WINDOW_DAYS * 24 }, HISTORY_TIMEOUT_MS);
+        // Today is excluded: "usual" is what today gets compared against.
+        const profile = buildTypicalProfile(data.groupedRidesHistory?.[rideId] ?? [], {
+            beforeDayKey: todayKey,
+            windowDays: TYPICAL_WINDOW_DAYS,
+        });
+        if (profile.days.weekday + profile.days.weekend === 0) throw new EmptyProfile(profile);
+        return profile;
+    },
+    // Bump the version whenever the profile's shape or maths changes.
+    ["typical-profile-v1", String(TYPICAL_WINDOW_DAYS)],
+    { revalidate: 2 * 24 * 60 * 60 },
+);
+
 function build(rideId: string, todayKey: string, urgent: boolean): Promise<TypicalProfile> {
     const pending = inFlight.get(rideId);
     if (pending) return pending;
 
-    const request = schedule(async () => {
-        const data = await fetchUpstream({ rideId, windowHours: TYPICAL_WINDOW_DAYS * 24 }, HISTORY_TIMEOUT_MS);
-        // Today is excluded: "usual" is what today gets compared against.
-        return buildTypicalProfile(data.groupedRidesHistory?.[rideId] ?? [], {
-            beforeDayKey: todayKey,
-            windowDays: TYPICAL_WINDOW_DAYS,
-        });
-    }, urgent)
+    const request = schedule(() => buildProfile(rideId, todayKey).catch((error) => {
+        if (error instanceof EmptyProfile) return error.profile;
+        throw error;
+    }), urgent)
         .then((profile) => {
             store.set(rideId, { profile, dayKey: todayKey, builtAt: Date.now() });
             failedAt.delete(rideId);
@@ -170,6 +199,11 @@ export async function getAllTypicalProfiles(now: Date = new Date(), budgetMs = 2
         else if (inFlight.has(rideId)) pending++;
     }
     return { profiles, pending };
+}
+
+/** Resolves once every build now queued or running has finished, either way. */
+export async function typicalBuildsSettled(): Promise<void> {
+    await Promise.allSettled(inFlight.values());
 }
 
 /** Test hook: forget everything. */

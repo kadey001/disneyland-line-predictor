@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
     title: "Wait Times",
-    description: "Live wait times for every ride, with what's usual for this hour and where the line is heading.",
+    description: "Live theme-park wait times for every tracked ride, with what's usual for this hour and where the line is heading.",
 };
 
 export default async function WaitTimesPage() {

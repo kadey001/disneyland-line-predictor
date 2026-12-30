@@ -2,6 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fetchUpstream = vi.fn();
 const loadWaitTimes = vi.fn();
+// Stands in for Next's Data Cache: stores resolved values by argument, like the real one.
+const durable = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("next/cache", () => ({
+    unstable_cache: (fn: (...args: string[]) => Promise<unknown>) => async (...args: string[]) => {
+        const key = args.join("|");
+        if (!durable.has(key)) durable.set(key, await fn(...args));
+        return durable.get(key);
+    },
+}));
 vi.mock("./wait-times-server", () => ({
     fetchUpstream: (...args: unknown[]) => fetchUpstream(...args),
     loadWaitTimes: (...args: unknown[]) => loadWaitTimes(...args),
@@ -31,6 +40,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
     resetTypicalStoreForTests();
+    durable.clear();
     fetchUpstream.mockReset();
     loadWaitTimes.mockReset();
     loadWaitTimes.mockResolvedValue(atlas());
@@ -99,5 +109,22 @@ describe("typical-server", () => {
         await getAllTypicalProfiles(NOW, 1000);
         expect(fetchUpstream).toHaveBeenCalledTimes(4); // "b" is in backoff
         await expect(getTypicalProfile("b", NOW)).rejects.toThrow(); // an explicit ask does retry
+    });
+
+    it("reads a profile another instance built today, but never stores an empty one", async () => {
+        const history = [{ waitTime: 20, status: "OPERATING", snapshotTime: "2026-10-20T19:00:00Z" }];
+        fetchUpstream.mockImplementation(async ({ rideId }: { rideId: string }) =>
+            ({ groupedRidesHistory: { [rideId]: rideId === "a" ? history : [] } }));
+        const built = await getTypicalProfile("a", NOW);
+        await getTypicalProfile("b", NOW);
+        expect(fetchUpstream).toHaveBeenCalledTimes(2);
+
+        resetTypicalStoreForTests(); // a new instance: memory gone, Data Cache kept
+        expect(await getTypicalProfile("a", NOW)).toEqual(built);
+        expect(fetchUpstream).toHaveBeenCalledTimes(2);
+        await getTypicalProfile("b", NOW);
+        expect(fetchUpstream).toHaveBeenCalledTimes(3);
+        await getTypicalProfile("a", new Date(NEXT_DAY.getTime() + 1)); // still served, rebuilt behind the scenes
+        await vi.waitFor(() => expect(fetchUpstream).toHaveBeenCalledTimes(4));
     });
 });
