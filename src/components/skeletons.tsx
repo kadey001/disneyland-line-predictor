@@ -1,3 +1,4 @@
+import "@/styles/detail.css";
 import { RideCardSkeleton } from "@/components/ride-card";
 
 /** Loading placeholders that hold each screen's layout while its data arrives. */
@@ -22,17 +23,23 @@ export function GridSkeleton() {
     );
 }
 
+/** Mirrors the loaded detail page block for block (same classes, same heights), so nothing moves when it arrives. */
 export function DetailSkeleton() {
     return (
-        <section style={SHELL} aria-busy="true" aria-label="Loading attraction">
-            <div className="lm-skeleton" style={{ width: 130, height: 20, marginBottom: 22 }} />
-            <div className="lm-skeleton" style={{ width: 110, height: 28, borderRadius: 999, marginBottom: 12 }} />
-            <div className="lm-skeleton" style={{ width: "min(460px,85%)", height: 52, marginBottom: 22 }} />
-            <div className="lm-skeleton" style={{ width: "100%", height: 96, borderRadius: 20, marginBottom: 16 }} />
-            <div style={{ display: "grid", gap: "clamp(12px,1.6vw,16px)", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,180px),1fr))", marginBottom: 18 }}>
-                {Array.from({ length: 4 }, (_, i) => <div key={i} className="lm-skeleton" style={{ height: 108, borderRadius: 18 }} />)}
+        <section className="ld" aria-busy="true" aria-label="Loading attraction">
+            <div className="ld-bar">
+                <div className="lm-skeleton" style={{ width: 130, height: 20 }} />
+                <div className="lm-skeleton" style={{ width: 142, height: 44, borderRadius: 999 }} />
             </div>
-            <div className="lm-skeleton" style={{ width: "100%", height: 340, borderRadius: 22 }} />
+            <div className="ld-tags">
+                <div className="lm-skeleton" style={{ width: 170, height: 28, borderRadius: 999 }} />
+            </div>
+            <div className="lm-skeleton ld-name-skeleton" />
+            <div className="ld-live">
+                <div className="lm-skeleton" style={{ width: 190, height: 20 }} />
+            </div>
+            <div className="lm-skeleton ld-decision-skeleton" />
+            <div className="lm-skeleton ld-chart-skeleton" />
         </section>
     );
 }
