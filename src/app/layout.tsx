@@ -77,7 +77,7 @@ export default function RootLayout({
             <a href="#main" className="lm-skip">Skip to content</a>
             <SkyBackground />
             <Header />
-            <main id="main" className="relative z-[1] flex-1">
+            <main id="main" tabIndex={-1} className="relative z-[1] flex-1">
               {children}
             </main>
             <Footer />

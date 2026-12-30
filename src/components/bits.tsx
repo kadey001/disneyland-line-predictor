@@ -59,7 +59,8 @@ export function StatusPill({ status, pulse = false, size = "sm" }: { status: Sta
                 borderRadius: 999,
                 whiteSpace: "nowrap",
                 color: status.color,
-                background: status.bg,
+                // The tint sits on a card base so the label stays readable on open sky too.
+                background: `linear-gradient(${status.bg}, ${status.bg}), var(--card-2)`,
             }}
         >
             <span className={pulse && status.kind === "open" ? "anim-pulse" : undefined} style={{ width: md ? 7 : 6, height: md ? 7 : 6, borderRadius: "50%", background: status.color, flex: "none" }} />
@@ -116,6 +117,11 @@ export function TrendLine({ trend, style, suffix = "" }: { trend: TrendInfo | nu
     );
 }
 
+/** Browsers report a dropped connection as "Failed to fetch" and the like; say it plainly. */
+export function plainError(error: string | null): string | null {
+    return error && /failed to fetch|networkerror|load failed/i.test(error) ? "No connection." : error;
+}
+
 interface LiveStatusProps {
     /** Newest reading in the feed. */
     latest: Date | null;
@@ -142,7 +148,7 @@ export function LiveStatus({ latest, now, feedDelayed, resting = false, error, i
         text = <>Live data is delayed · last update {formatParkTime(latest)} park time</>;
     } else if (error) {
         dot = "var(--busy)";
-        text = <>{error} Showing the last update{latest ? ` from ${formatParkTime(latest)}` : ""}.</>;
+        text = <>{plainError(error)} Showing the last update{latest ? ` from ${formatParkTime(latest)}` : ""}.</>;
     } else if (resting && latest) {
         dot = "var(--ink-3)";
         text = <>Park closed · last checked {formatParkTime(latest)} park time</>;
@@ -150,10 +156,17 @@ export function LiveStatus({ latest, now, feedDelayed, resting = false, error, i
         text = <>Live · updated {formatAgo(latest, now)}</>;
     }
 
+    let announcement = "";
+    if (feedDelayed) announcement = "Live data is delayed.";
+    else if (error) announcement = `${plainError(error)} Showing the last update.`;
+
     return (
-        <div role="status" aria-live="polite" style={{ display: "inline-flex", alignItems: "center", gap: 9, fontSize: 13, fontWeight: 600, color: "var(--ink-2)", minHeight: 36 }}>
-            <span className={!feedDelayed && !resting && !error ? "anim-pulse" : undefined} style={{ width: 8, height: 8, borderRadius: "50%", background: dot, flex: "none", boxShadow: `0 0 8px ${dot}` }} />
+        <div style={{ display: "inline-flex", alignItems: "center", gap: 9, fontSize: 13, fontWeight: 600, color: "var(--ink-2)", minHeight: 36 }}>
+            <span aria-hidden="true" className={!feedDelayed && !resting && !error ? "anim-pulse" : undefined} style={{ width: 8, height: 8, borderRadius: "50%", background: dot, flex: "none", boxShadow: `0 0 8px ${dot}` }} />
             <span>{text}</span>
+            {/* Only trouble is announced: a live region around "updated 2 min
+                ago" would interrupt a screen reader twice a minute. */}
+            <span role="status" className="sr-only">{announcement}</span>
             <button type="button" onClick={onRefresh} disabled={isRefreshing} aria-label="Refresh wait times" title="Refresh" className="lm-icon-btn" style={{ width: 32, height: 32 }}>
                 <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" className={isRefreshing ? "lm-spin" : undefined} style={{ stroke: "currentColor", fill: "none", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round" }}>
                     <path d="M20 11a8 8 0 1 0-2.3 5.7" />
@@ -164,14 +177,18 @@ export function LiveStatus({ latest, now, feedDelayed, resting = false, error, i
     );
 }
 
-/** Centered message card for empty / unavailable states. */
-export function Notice({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
+/**
+ * Centered message card for empty / unavailable states. Pass `headingLevel={1}`
+ * when the notice is the whole page, so the page still has a main heading.
+ */
+export function Notice({ title, children, action, headingLevel = 2 }: { title: string; children?: ReactNode; action?: ReactNode; headingLevel?: 1 | 2 }) {
+    const Heading = headingLevel === 1 ? "h1" : "h2";
     return (
         <div className="lm-panel" style={{ textAlign: "center", padding: "clamp(36px,6vh,60px) 24px" }}>
             <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 60, height: 60, borderRadius: "50%", background: "var(--card-2)", border: "1px solid var(--line-2)", marginBottom: 16 }}>
                 <SparkleIcon size={24} glow />
             </div>
-            <h2 className="font-serif" style={{ fontSize: 27, fontWeight: 700, margin: "0 0 6px", color: "var(--ink)" }}>{title}</h2>
+            <Heading className="font-serif" style={{ fontSize: 27, fontWeight: 700, lineHeight: 1.15, margin: "0 0 6px", color: "var(--ink)" }}>{title}</Heading>
             {children && <div style={{ margin: "0 auto", fontSize: 15, lineHeight: 1.55, color: "var(--ink-2)", maxWidth: 440 }}>{children}</div>}
             {action && <div style={{ marginTop: 20, display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>{action}</div>}
         </div>

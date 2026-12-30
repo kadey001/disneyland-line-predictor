@@ -1,320 +1,435 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useWaitTimesData } from "@/hooks/use-wait-times-data";
 import { useFavorites } from "@/hooks/use-favorites";
 import { useNow } from "@/hooks/use-now";
 import { useTypicalProfiles } from "@/hooks/use-typical";
-import { buildRideList, feedFreshness, shortestPicks, summarize, type RideVM } from "@/lib/ride-list";
-import { PARKS } from "@/lib/parks";
-import { rideOutlook, typicalAt, usualVerdict, type RideAdvice, type UsualVerdict } from "@/lib/typical";
-import { formatParkTimeRounded } from "@/lib/pacific-time";
+import { buildRideList, feedFreshness, shortestPicks, summarize, type ParkSummary, type RideVM } from "@/lib/ride-list";
+import { planDay, rideInsights, topPick, underUsual, withPostedWaits, worthTiming, type DayPlan, type PlanStop, type TopPick } from "@/lib/home-picks";
+import { PARKS, type ParkMeta } from "@/lib/parks";
+import { useLocalValue } from "@/lib/local-store";
+import { typicalAt, type RideAdvice, type TypicalProfiles } from "@/lib/typical";
+import { formatMinuteOfDay, formatParkTimeRounded, pacificParts, parkDayOf, weekdayName } from "@/lib/pacific-time";
 import { statusMeta, waitColor } from "@/lib/wait-format";
 import type { WaitTimesResponse } from "@/lib/types";
-import { HeartIcon, LiveStatus, SparkleIcon } from "@/components/bits";
+import { HeartIcon, LiveStatus, Notice, OutlookLine, plainError, UsualBadge } from "@/components/bits";
+import UsualDayStrip from "@/components/usual-day-strip";
 
 interface HomeClientProps {
     initialData: WaitTimesResponse | null;
 }
 
-const ICON: React.CSSProperties = { stroke: "currentColor", fill: "none", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" };
-
-const FEATURES = [
-    {
-        title: "Live Wait Times",
-        text: "Posted waits for every tracked attraction, refreshed every minute while you watch.",
-        icon: (
-            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" style={ICON}>
-                <circle cx="12" cy="12" r="9" />
-                <polyline points="12 7 12 12 16 14" />
-            </svg>
-        ),
-    },
-    {
-        title: "Is That Normal?",
-        text: "Every wait is compared with what’s usual for that ride at this hour, so 40 minutes means something.",
-        icon: (
-            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" style={ICON}>
-                <path d="M3 17c3-8 6-8 9 0s6 8 9 0" />
-                <line x1="3" y1="12" x2="21" y2="12" strokeDasharray="2 4" />
-            </svg>
-        ),
-    },
-    {
-        title: "What’s Ahead",
-        text: "A forecast for the next few hours tells you whether to ride now or come back later.",
-        icon: (
-            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" style={ICON}>
-                <polyline points="3 17 9 11 13 15 21 6" />
-                <polyline points="15 6 21 6 21 12" />
-            </svg>
-        ),
-    },
-];
-
-const SHELL: React.CSSProperties = { width: "min(1180px,100%)", margin: "0 auto", padding: "0 clamp(16px,3vw,30px)" };
+const NO_PARK = "";
+/** How long to hold space for usual-wait panels before settling for the page without them. */
+const USUAL_PATIENCE_MS = 12_000;
 
 export default function HomeClient({ initialData }: HomeClientProps) {
-    const { data, error, isRefreshing, refresh } = useWaitTimesData({ initialData });
+    const { data, error, isLoading, isRefreshing, refresh } = useWaitTimesData({ initialData });
     const now = useNow();
     const profiles = useTypicalProfiles();
     const { favs } = useFavorites();
+    // The park you're standing in; remembered, because it rarely changes mid-day.
+    const [parkSlug, setParkSlug] = useLocalValue<string>("lineMagic.homePark", NO_PARK);
+    const park = PARKS.find((p) => p.slug === parkSlug) ?? null;
 
-    const rides = useMemo(() => buildRideList(data, now), [data, now]);
-    const picks = useMemo(() => shortestPicks(rides, 4), [rides]);
-    const summary = useMemo(() => summarize(rides), [rides]);
-    const freshness = useMemo(() => feedFreshness(rides, now), [rides, now]);
-    const savedRides = useMemo(() => rides.filter((r) => favs[r.id]), [rides, favs]);
-
-    // Rides running well under their usual wait for this hour: the real bargains.
-    const bargains = useMemo(() => {
-        if (!now) return [];
-        const out: { ride: RideVM; verdict: UsualVerdict }[] = [];
-        for (const ride of rides) {
-            if (!ride.isOpen) continue;
-            const verdict = usualVerdict(ride.waitTime, typicalAt(profiles[ride.id], now));
-            if (verdict?.kind === "quieter") out.push({ ride, verdict });
-        }
-        return out.sort((a, b) => a.verdict.delta - b.verdict.delta).slice(0, 4);
-    }, [rides, profiles, now]);
-
-    // Rides where the forecast says timing matters: about to climb, or clearly
-    // shorter later. Biggest swings first.
-    const timing = useMemo(() => {
-        if (!now) return [];
-        const out: { ride: RideVM; advice: RideAdvice; swing: number }[] = [];
-        for (const ride of rides) {
-            if (!ride.isOpen || ride.waitTime === null) continue;
-            const advice = rideOutlook(profiles[ride.id], now, ride.waitTime, ride.history);
-            if (!advice || advice.kind === "steady" || advice.wait === undefined || !advice.at) continue;
-            out.push({ ride, advice, swing: Math.abs(advice.wait - ride.waitTime) });
-        }
-        return out.sort((a, b) => b.swing - a.swing).slice(0, 4);
-    }, [rides, profiles, now]);
-
+    const allRides = useMemo(() => withPostedWaits(buildRideList(data, now)), [data, now]);
+    const rides = useMemo(() => (park ? allRides.filter((r) => r.parkName === park.name) : allRides), [allRides, park]);
+    const freshness = useMemo(() => feedFreshness(allRides, now), [allRides, now]);
+    const savedRides = useMemo(() => allRides.filter((r) => favs[r.id]), [allRides, favs]);
     const parkSummaries = useMemo(
-        () => PARKS.map((park) => ({ park, summary: summarize(rides.filter((r) => r.parkName === park.name)) })).filter((p) => p.summary.total > 0),
-        [rides],
+        () =>
+            PARKS.map((p) => {
+                const inPark = allRides.filter((r) => r.parkName === p.name);
+                return { park: p, summary: summarize(inPark), running: inPark.filter((r) => r.isOpen).length };
+            }).filter((p) => p.summary.total > 0),
+        [allRides],
     );
 
-    const peekHref = summary.busiestId ? `/wait-times/${summary.busiestId}` : "/wait-times";
-    const parkOpen = summary.openCount > 0;
+    // `profiles` is one object the hook fills in as data arrives, so its identity
+    // never changes; its size is what tells these memos to run again.
+    const profileCount = Object.keys(profiles).length;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const insights = useMemo(() => rideInsights(rides, profiles, now), [rides, profiles, profileCount, now]);
+    const pick = useMemo(() => topPick(insights), [insights]);
+    const isOpen = pick !== null;
+    // Rides are running but none has a number up yet: the first minutes of the day.
+    const isOpening = !isOpen && rides.some((r) => r.isOpen);
+    const plan = useMemo(
+        () => (now && !isOpen && !freshness.feedDelayed ? planDay(rides, profiles, now, 5) : null),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [rides, profiles, profileCount, now, isOpen, freshness.feedDelayed],
+    );
+
+    // Holds space for what depends on usual waits until they arrive, or clearly aren't coming.
+    const [waited, setWaited] = useState(false);
+    useEffect(() => {
+        const id = setTimeout(() => setWaited(true), USUAL_PATIENCE_MS);
+        return () => clearTimeout(id);
+    }, []);
+    const usualPending = !waited && profileCount === 0;
+    const planPending = usualPending && !isOpen && !freshness.feedDelayed;
+
+    const listHref = (query = "") => {
+        const params = new URLSearchParams(query);
+        if (park) params.set("park", park.slug);
+        const qs = params.toString();
+        return qs ? `/wait-times?${qs}` : "/wait-times";
+    };
 
     return (
-        <div style={{ position: "relative", paddingBottom: "clamp(28px,5vh,56px)" }}>
-            <section style={{ ...SHELL, paddingTop: "clamp(38px,7vh,82px)", paddingBottom: "clamp(26px,4vh,40px)", display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" }}>
-                <h1 className="font-serif" style={{ fontWeight: 700, fontSize: "clamp(43px,8vw,88px)", lineHeight: 1.04, letterSpacing: "-0.5px", margin: 0 }}>
-                    <span style={{ color: "var(--ink)" }}>Less waiting,</span>
-                    <br />
-                    <span className="text-gradient" style={{ filter: "drop-shadow(0 2px 18px var(--glow))" }}>more wonder.</span>
-                </h1>
-
-                <p style={{ maxWidth: 600, margin: "clamp(22px,3.4vh,32px) auto 0", fontSize: "clamp(15.5px,1.7vw,18.5px)", lineHeight: 1.6, color: "var(--ink-2)", textWrap: "pretty" }}>
-                    Live wait times, what&apos;s normal for this hour, and where each line is heading — for every ride in the park. Spend your day on the attractions, not in the queue.
-                </p>
-
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 13, justifyContent: "center", marginTop: "clamp(26px,3.4vh,36px)" }}>
-                    <Link href="/wait-times" className="lm-btn lm-btn-gold" style={{ minHeight: 52, padding: "15px 26px", fontSize: 16 }}>
-                        Explore wait times
-                        <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true" style={{ ...ICON, strokeWidth: 2.4 }}>
-                            <line x1="5" y1="12" x2="18" y2="12" />
-                            <polyline points="12 5 19 12 12 19" />
-                        </svg>
-                    </Link>
-                    <Link href={peekHref} className="lm-btn" style={{ minHeight: 52, padding: "15px 24px", fontSize: 15.5 }}>
-                        {summary.busiestId ? "See the busiest ride" : "Peek at a ride"}
-                    </Link>
+        <div className="lm-shell" style={{ paddingBottom: "clamp(32px,6vh,64px)" }}>
+            <section className="lm-hero">
+                <div className="lm-hero-title">
+                    <h1 className="font-serif">
+                        <span>Less waiting,</span>
+                        <span className="text-gradient">more wonder.</span>
+                    </h1>
+                    <p className="lm-hero-lede">Which line to join now, and which one can wait.</p>
                 </div>
 
-                {data && (
-                    <div style={{ marginTop: "clamp(20px,3vh,28px)" }}>
-                        <LiveStatus latest={freshness.latest} now={now} feedDelayed={freshness.feedDelayed} resting={freshness.resting} error={error} isRefreshing={isRefreshing} onRefresh={refresh} />
-                    </div>
-                )}
+                <div className="lm-hero-answer" style={{ display: "grid", gap: 8, minWidth: 0 }}>
+                    {data ? (
+                        <>
+                            {parkSummaries.length > 1 && <ParkSwitch value={park?.slug ?? NO_PARK} onChange={setParkSlug} />}
+                            {pick ? (
+                                <NowSpotlight pick={pick} profiles={profiles} now={now} />
+                            ) : freshness.feedDelayed ? (
+                                <SpotlightMessage title="Waiting on the park">
+                                    Live numbers are delayed, so nothing is shown as current. They&apos;ll reappear here as soon as fresh readings arrive.
+                                </SpotlightMessage>
+                            ) : isOpening ? (
+                                <SpotlightMessage title="Rides are opening">
+                                    No waits are posted yet. The first suggestion appears here as soon as the signs go up.
+                                </SpotlightMessage>
+                            ) : (
+                                <PlanSpotlight plan={plan} pending={planPending} parkLabel={park?.label ?? null} profiles={profiles} />
+                            )}
+                            <LiveStatus latest={freshness.latest} now={now} feedDelayed={freshness.feedDelayed} resting={freshness.resting} error={error} isRefreshing={isRefreshing} onRefresh={refresh} />
+                        </>
+                    ) : isLoading ? (
+                        <div className="lm-skeleton" style={{ height: 400, borderRadius: 22 }} role="status" aria-label="Loading wait times" />
+                    ) : (
+                        <Notice title="Wait times are unavailable" action={<button type="button" className="lm-btn lm-btn-gold" onClick={() => refresh()}>Try again</button>}>
+                            {plainError(error)} This is usually brief.
+                        </Notice>
+                    )}
+                </div>
+
+                <div className="lm-hero-actions">
+                    <Link href={listHref()} className="lm-btn lm-btn-gold" style={{ minHeight: 52, padding: "13px 26px", fontSize: 16 }}>
+                        {isOpen ? "See every wait time" : "Browse all rides"}
+                    </Link>
+                </div>
             </section>
 
-            <section style={SHELL} aria-label="Right now at the park">
-                {!data ? (
-                    <div className="lm-skeleton" style={{ height: 260, borderRadius: 22 }} aria-hidden="true" />
-                ) : parkOpen ? (
-                    <div style={{ display: "grid", gap: "clamp(12px,1.6vw,18px)", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,340px),1fr))", alignItems: "start" }}>
-                        <PickList title="Shortest waits right now" href="/wait-times?sort=short">
-                            {picks.map((ride, i) => (
-                                <PickRow key={ride.id} ride={ride} rank={i + 1} />
-                            ))}
-                        </PickList>
-                        {bargains.length > 0 ? (
-                            <PickList title="Quieter than usual right now" href="/wait-times?sort=usual">
-                                {bargains.map(({ ride, verdict }, i) => (
-                                    <PickRow key={ride.id} ride={ride} rank={i + 1} note={`${Math.abs(verdict.delta)} min under its usual ${verdict.usual}`} />
-                                ))}
-                            </PickList>
-                        ) : (
-                            <ParkPulse summaries={parkSummaries} busiest={summary.busiest} busiestId={summary.busiestId} busiestWait={summary.busiestWait} />
-                        )}
-                        {timing.length > 0 && (
-                            <PickList title="Worth timing" href="/wait-times">
-                                {timing.map(({ ride, advice }) => {
-                                    const when = formatParkTimeRounded(new Date(advice.at!));
-                                    return advice.kind === "go" ? (
-                                        <PickRow key={ride.id} ride={ride} note={`Go now · about ${advice.wait} min by ${when}`} noteColor="var(--gold-2)" />
-                                    ) : (
-                                        <PickRow key={ride.id} ride={ride} note={`Shorter around ${when} · about ${advice.wait} min`} />
-                                    );
+            {data && (
+                <div className="lm-stack">
+                    {savedRides.length > 0 && (
+                        <Panel title="Your saved rides" href="/wait-times?show=saved" linkLabel="All saved" icon={<HeartIcon filled size={17} />}>
+                            <div style={{ display: "grid", gap: 7, gridTemplateColumns: "repeat(auto-fill,minmax(min(100%,300px),1fr))" }}>
+                                {savedRides.map((ride) => {
+                                    const insight = insights.find((i) => i.ride.id === ride.id);
+                                    const verdict = insight?.verdict;
+                                    return <RideRow key={ride.id} ride={ride} note={verdict && verdict.kind !== "typical" ? verdict.short : undefined} noteColor={verdict?.color} />;
                                 })}
-                            </PickList>
-                        )}
-                    </div>
-                ) : (
-                    <div className="lm-panel" style={{ padding: "clamp(22px,3vw,32px)", textAlign: "center" }}>
-                        <div style={{ display: "inline-flex", marginBottom: 10 }}><SparkleIcon size={26} glow /></div>
-                        <h2 className="font-serif" style={{ fontWeight: 700, fontSize: 28, margin: "0 0 6px", color: "var(--ink)" }}>
-                            {freshness.feedDelayed ? "Waiting on the park" : "The park is resting"}
-                        </h2>
-                        <p style={{ margin: "0 auto", maxWidth: 520, fontSize: 15.5, lineHeight: 1.6, color: "var(--ink-2)" }}>
-                            {freshness.feedDelayed
-                                ? "Live numbers are delayed at the moment, so nothing is shown as current. They’ll reappear here as soon as fresh readings arrive."
-                                : "No ride is posting a wait right now. Open any attraction to see how its line usually runs through the day and plan your first stops."}
-                        </p>
-                        <div style={{ marginTop: 18 }}>
-                            <Link href="/wait-times" className="lm-btn">Browse attractions</Link>
-                        </div>
-                    </div>
-                )}
+                            </div>
+                        </Panel>
+                    )}
 
-                {parkOpen && bargains.length > 0 && (
-                    <div style={{ marginTop: "clamp(12px,1.6vw,18px)" }}>
-                        <ParkPulse summaries={parkSummaries} busiest={summary.busiest} busiestId={summary.busiestId} busiestWait={summary.busiestWait} wide />
-                    </div>
-                )}
-
-                {savedRides.length > 0 && (
-                    <div className="lm-panel" style={{ marginTop: "clamp(12px,1.6vw,18px)", padding: "clamp(18px,2.4vw,24px)" }}>
-                        <CardHeader title="Your saved rides" href="/wait-times?show=saved" icon={<HeartIcon filled size={15} />} />
-                        <div style={{ display: "grid", gap: 7, gridTemplateColumns: "repeat(auto-fill,minmax(min(100%,300px),1fr))" }}>
-                            {savedRides.map((ride) => (
-                                <PickRow key={ride.id} ride={ride} />
-                            ))}
+                    {isOpen && (
+                        <div className="lm-stack lm-columns">
+                            <Panel title="Shortest waits" href={listHref("sort=short")} linkLabel="All, shortest first">
+                                <Rows>{shortestPicks(rides, 4).map((ride) => <RideRow key={ride.id} ride={ride} />)}</Rows>
+                            </Panel>
+                            <UnderUsualPanel insights={insights} href={listHref("sort=usual")} />
+                            <TimingPanel insights={insights} />
+                            {usualPending && <><div className="lm-skeleton lm-panel-pending" aria-hidden="true" /><div className="lm-skeleton lm-panel-pending" aria-hidden="true" /></>}
                         </div>
-                    </div>
-                )}
-            </section>
+                    )}
 
-            <section style={{ ...SHELL, marginTop: "clamp(28px,5vh,52px)" }} aria-label="What Line Magic does">
-                <div style={{ display: "grid", gap: "clamp(12px,1.6vw,18px)", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,240px),1fr))" }}>
-                    {FEATURES.map((f) => (
-                        <div key={f.title} className="lm-panel" style={{ display: "flex", flexDirection: "column", gap: 11, padding: "clamp(18px,2vw,24px)", borderRadius: 20 }}>
-                            <span style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 46, height: 46, borderRadius: 14, background: "var(--glow)", border: "1px solid var(--line)", color: "var(--gold-2)" }}>
-                                {f.icon}
-                            </span>
-                            <h2 className="font-serif" style={{ fontWeight: 700, fontSize: 23, margin: "2px 0 0", color: "var(--ink)" }}>{f.title}</h2>
-                            <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.55, color: "var(--ink-2)" }}>{f.text}</p>
-                        </div>
-                    ))}
+                    {planPending && <div className="lm-skeleton lm-plan-pending" style={{ borderRadius: 22 }} aria-hidden="true" />}
+                    {plan && (plan.early.length > 1 || plan.late.length > 0) && <PlanLists plan={plan} />}
+
+                    {isOpen && <ParkPulse summaries={parkSummaries} />}
+
+                    <NumbersLegend />
                 </div>
-            </section>
+            )}
         </div>
     );
 }
 
-function CardHeader({ title, href, icon }: { title: string; href: string; icon?: React.ReactNode }) {
+function ParkSwitch({ value, onChange }: { value: string; onChange: (slug: string) => void }) {
+    const options = [{ slug: NO_PARK, label: "Both" }, ...PARKS];
     return (
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 14 }}>
-            <h2 style={{ display: "flex", alignItems: "center", gap: 9, margin: 0, fontWeight: 800, fontSize: 13, letterSpacing: ".6px", textTransform: "uppercase", color: "var(--ink-2)" }}>
-                {icon ?? <SparkleIcon size={16} glow />}
-                {title}
-            </h2>
-            <Link href={href} style={{ fontSize: 12.5, color: "var(--ink-2)", fontWeight: 700, textDecoration: "none", whiteSpace: "nowrap", padding: "4px 2px", borderRadius: 6 }}>See all →</Link>
+        <div className="lm-seg-group lm-park-switch" role="group" aria-label="Which park are you in?">
+            {options.map((o) => (
+                <button key={o.slug} type="button" className="lm-seg" aria-pressed={value === o.slug} onClick={() => onChange(o.slug)}>
+                    {o.label}
+                </button>
+            ))}
         </div>
     );
 }
 
-function PickList({ title, href, children }: { title: string; href: string; children: React.ReactNode }) {
+/** Heading, ride name and big number shared by the "now" and "plan" spotlights. */
+function SpotlightHead({ title, ride, wait, unit }: { title: string; ride: RideVM; wait: number; unit: string }) {
     return (
-        <div className="lm-panel" style={{ textAlign: "left", padding: "clamp(18px,2.4vw,24px)" }}>
-            <CardHeader title={title} href={href} />
-            <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>{children}</div>
+        <>
+            <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: "var(--gold-2)" }}>{title}</h2>
+            <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16, marginTop: 6 }}>
+                <div style={{ minWidth: 0 }}>
+                    <h3 className="font-serif" style={{ margin: 0, fontWeight: 700, fontSize: "clamp(27px,3vw,34px)", lineHeight: 1.05, color: "var(--ink)" }}>
+                        <Link href={`/wait-times/${ride.id}`} className="lm-stretch">{ride.name}</Link>
+                    </h3>
+                    <ParkName ride={ride} style={{ marginTop: 5, fontSize: 13.5 }} />
+                </div>
+                <div style={{ flex: "none", textAlign: "right", lineHeight: 1 }}>
+                    <div style={{ fontWeight: 800, fontSize: 54, letterSpacing: "-1px", color: waitColor(wait), fontVariantNumeric: "tabular-nums" }}>{wait}</div>
+                    <div style={{ marginTop: 4, fontSize: 13, fontWeight: 600, color: "var(--ink-3)" }}>{unit}</div>
+                </div>
+            </div>
+        </>
+    );
+}
+
+function pickReason(pick: TopPick): string {
+    const under = pick.under ? `${Math.abs(pick.verdict!.delta)} min under its usual ${pick.verdict!.usual} for this hour` : "";
+    const climb = pick.climbing ? `likely to reach about ${pick.advice!.wait} min by ${formatParkTimeRounded(new Date(pick.advice!.at!))}` : "";
+    if (under && climb) return `${under}, and ${climb}.`;
+    if (under) return `${under}.`;
+    if (climb) return `${climb[0].toUpperCase()}${climb.slice(1)}.`;
+    if (pick.advice?.kind === "wait") return "The shortest line running, though it should ease later.";
+    return pick.wait <= 10 ? "Next to no line right now." : "One of the shortest waits right now.";
+}
+
+function NowSpotlight({ pick, profiles, now }: { pick: TopPick; profiles: TypicalProfiles; now: Date | null }) {
+    const profile = profiles[pick.ride.id];
+    const usualNow = now ? typicalAt(profile, now) : null;
+    return (
+        <article className="lm-panel lm-lift lm-spotlight">
+            <SpotlightHead title="Ride this next" ride={pick.ride} wait={pick.wait} unit="min posted" />
+            <p style={{ margin: "10px 0 14px", fontSize: 15.5, lineHeight: 1.45, textWrap: "pretty", color: "var(--ink)" }}>{pickReason(pick)}</p>
+            <div style={{ marginTop: "auto" }}>
+                <UsualDayStrip
+                    profile={profile}
+                    weekday={now ? parkDayOf(now).weekday : 0}
+                    marker={now && usualNow ? { minuteOfDay: pacificParts(now).minuteOfDay, wait: pick.wait, label: "Now" } : null}
+                />
+                <p style={{ margin: "4px 0 0", minHeight: 18, fontSize: 12.5, color: "var(--ink-3)" }}>{usualNow && "Shaded: this ride's usual day."}</p>
+            </div>
+        </article>
+    );
+}
+
+function dayName(plan: DayPlan): string {
+    return plan.isToday ? "today" : weekdayName(plan.weekday);
+}
+
+function PlanSpotlight({ plan, pending, parkLabel, profiles }: { plan: DayPlan | null; pending: boolean; parkLabel: string | null; profiles: TypicalProfiles }) {
+    const stop = plan?.early[0];
+    const resting = `${parkLabel ?? "The park"} is resting`;
+    if (!plan || !stop) {
+        return (
+            <SpotlightMessage title={resting} className={pending ? "lm-spotlight-plan" : ""}>
+                No ride is posting a wait right now. {pending ? "Working out the best first stops from the usual waits…" : "Open any ride to see how its line usually runs through the day."}
+            </SpotlightMessage>
+        );
+    }
+    return (
+        <article className="lm-panel lm-lift lm-spotlight lm-spotlight-plan">
+            <p style={{ margin: "0 0 12px", paddingBottom: 12, borderBottom: "1px solid var(--line-2)", fontSize: 14.5, lineHeight: 1.45, color: "var(--ink-2)" }}>
+                {resting}. Rides usually start posting waits around {formatMinuteOfDay(plan.opensAt)}.
+            </p>
+            <SpotlightHead title={`First stop ${dayName(plan)}`} ride={stop.ride} wait={stop.wait} unit="min usually" />
+            <p style={{ margin: "10px 0 14px", fontSize: 15.5, lineHeight: 1.45, textWrap: "pretty", color: "var(--ink)" }}>
+                Short at opening, then about {stop.peakWait} min by {formatMinuteOfDay(Math.floor(stop.peakAt / 30) * 30)}.
+            </p>
+            <div style={{ marginTop: "auto" }}>
+                <UsualDayStrip profile={profiles[stop.ride.id]} weekday={plan.weekday} marker={{ minuteOfDay: stop.at, wait: stop.wait, label: formatMinuteOfDay(stop.at) }} />
+            </div>
+        </article>
+    );
+}
+
+function SpotlightMessage({ title, className = "", children }: { title: string; className?: string; children: React.ReactNode }) {
+    return (
+        <div className={`lm-panel lm-spotlight ${className}`} style={{ justifyContent: "center" }}>
+            <h2 className="lm-h2" style={{ fontSize: 31, marginBottom: 8 }}>{title}</h2>
+            <p style={{ margin: 0, maxWidth: "46ch", fontSize: 15.5, lineHeight: 1.6, color: "var(--ink-2)" }}>{children}</p>
         </div>
     );
 }
 
-function PickRow({ ride, rank, note, noteColor = "var(--open)" }: { ride: RideVM; rank?: number; note?: string; noteColor?: string }) {
-    const live = ride.isOpen && ride.waitTime !== null;
+interface PanelProps {
+    title: string;
+    href?: string;
+    linkLabel?: string;
+    icon?: React.ReactNode;
+    intro?: string;
+    children: React.ReactNode;
+}
+
+function Panel({ title, href, linkLabel, icon, intro, children }: PanelProps) {
+    return (
+        <section className="lm-panel" style={{ padding: "clamp(14px,1.8vw,20px) clamp(14px,2vw,22px) clamp(16px,2vw,22px)", minWidth: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0 12px", minHeight: 44, marginBottom: intro ? 0 : 8 }}>
+                <h2 className="lm-h2" style={{ display: "flex", alignItems: "center", gap: 9 }}>{icon}{title}</h2>
+                {href && <Link href={href} className="lm-link lm-link-tap">{linkLabel}</Link>}
+            </div>
+            {intro && <p style={{ margin: "0 0 14px", fontSize: 14.5, lineHeight: 1.5, color: "var(--ink-2)" }}>{intro}</p>}
+            {children}
+        </section>
+    );
+}
+
+function Rows({ children }: { children: React.ReactNode }) {
+    return <div style={{ display: "grid", gap: 7 }}>{children}</div>;
+}
+
+function ParkName({ ride, style }: { ride: RideVM; style?: React.CSSProperties }) {
+    return (
+        <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13, color: "var(--ink-3)", ...style }}>
+            <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: "50%", background: ride.hue, flex: "none" }} />
+            {ride.parkLabel}
+        </div>
+    );
+}
+
+interface RideRowProps {
+    ride: RideVM;
+    note?: string;
+    noteColor?: string;
+    /** Show this wait (a usual one, for planning) instead of the live reading. */
+    usual?: number;
+}
+
+function RideRow({ ride, note, noteColor = "var(--ink-2)", usual }: RideRowProps) {
+    const wait = usual ?? (ride.isOpen ? ride.waitTime : null);
     const status = statusMeta(ride.status, ride.waitTime, { stale: ride.isStale });
     return (
-        <Link
-            href={`/wait-times/${ride.id}`}
-            className="lm-row-link"
-            style={{ display: "flex", alignItems: "center", gap: 13, padding: "11px 12px", borderRadius: 14, textDecoration: "none", background: "var(--card-2)" }}
-        >
-            {rank !== undefined && (
-                <span aria-hidden="true" style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 26, height: 26, borderRadius: "50%", background: "var(--glow)", color: "var(--gold-2)", fontWeight: 800, fontSize: 13, flex: "none" }}>{rank}</span>
-            )}
+        <Link href={`/wait-times/${ride.id}`} className="lm-row lm-row-link">
             <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 700, fontSize: 15, color: "var(--ink)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{ride.name}</div>
-                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: note ? noteColor : "var(--ink-3)", fontWeight: note ? 600 : 400 }}>
-                    <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: "50%", background: ride.hue, flex: "none" }} />
-                    <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{note ?? ride.parkLabel}</span>
+                <div style={{ fontWeight: 700, fontSize: 15, lineHeight: 1.3 }}>{ride.name}</div>
+                {note ? <div style={{ marginTop: 1, fontSize: 13, lineHeight: 1.35, fontWeight: 600, color: noteColor }}>{note}</div> : <ParkName ride={ride} style={{ marginTop: 1 }} />}
+            </div>
+            {wait !== null ? (
+                <div style={{ flex: "none", whiteSpace: "nowrap" }}>
+                    <span style={{ fontWeight: 800, fontSize: 23, color: waitColor(wait), fontVariantNumeric: "tabular-nums" }}>{wait}</span>
+                    <span style={{ fontSize: 12.5, color: "var(--ink-3)", marginLeft: 3 }}>min</span>
                 </div>
-            </div>
-            <div style={{ textAlign: "right", flex: "none" }}>
-                {live ? (
-                    <>
-                        <span style={{ fontWeight: 800, fontSize: 21, color: waitColor(ride.waitTime), fontVariantNumeric: "tabular-nums" }}>{ride.waitTime}</span>
-                        <span style={{ fontSize: 12, color: "var(--ink-3)", marginLeft: 3 }}>min</span>
-                    </>
-                ) : (
-                    <span style={{ fontSize: 12.5, fontWeight: 700, color: status.color }}>{status.label}</span>
-                )}
-            </div>
+            ) : (
+                <span style={{ flex: "none", fontSize: 13, fontWeight: 700, color: ride.isOpen ? "var(--ink-3)" : status.color }}>{ride.isOpen ? "No wait posted" : status.label}</span>
+            )}
         </Link>
     );
 }
 
-interface ParkPulseProps {
-    summaries: { park: (typeof PARKS)[number]; summary: ReturnType<typeof summarize> }[];
-    busiest: string;
-    busiestId: string | null;
-    busiestWait: number | null;
-    wide?: boolean;
+function UnderUsualPanel({ insights, href }: { insights: Parameters<typeof underUsual>[0]; href: string }) {
+    const list = underUsual(insights);
+    if (list.length === 0) return null;
+    return (
+        <Panel title="Quieter than usual" href={href} linkLabel="Compare all">
+            <Rows>
+                {list.map(({ ride, verdict }) => (
+                    <RideRow key={ride.id} ride={ride} note={`${Math.abs(verdict.delta)} min under its usual ${verdict.usual}`} noteColor={verdict.color} />
+                ))}
+            </Rows>
+        </Panel>
+    );
 }
 
-/** Per-park snapshot: how much is running and how long the lines are on average. */
-function ParkPulse({ summaries, busiest, busiestId, busiestWait, wide = false }: ParkPulseProps) {
+function TimingPanel({ insights }: { insights: Parameters<typeof worthTiming>[0] }) {
+    const list = worthTiming(insights);
+    if (list.length === 0) return null;
     return (
-        <div className="lm-panel" style={{ textAlign: "left", padding: "clamp(18px,2.4vw,24px)" }}>
-            <CardHeader title="Park pulse" href="/wait-times" />
-            <div style={{ display: "grid", gap: 8, gridTemplateColumns: wide ? "repeat(auto-fit,minmax(min(100%,260px),1fr))" : "1fr" }}>
-                {summaries.map(({ park, summary }) => (
-                    <Link key={park.slug} href={`/wait-times?park=${park.slug}`} className="lm-row-link" style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 14px", borderRadius: 14, background: "var(--card-2)", textDecoration: "none" }}>
+        <Panel title="Worth timing" href="/how-it-works#timing" linkLabel="About these">
+            <Rows>
+                {list.map(({ ride, advice }) => {
+                    const when = formatParkTimeRounded(new Date(advice.at));
+                    return advice.kind === "go" ? (
+                        <RideRow key={ride.id} ride={ride} note={`Go now: about ${advice.wait} min by ${when}`} noteColor="var(--gold-2)" />
+                    ) : (
+                        <RideRow key={ride.id} ride={ride} note={`Better later: about ${advice.wait} min around ${when}`} noteColor="var(--open)" />
+                    );
+                })}
+            </Rows>
+        </Panel>
+    );
+}
+
+function PlanLists({ plan }: { plan: DayPlan }) {
+    // The first early stop is already in the spotlight.
+    const early = plan.early.slice(1);
+    const slot = (minute: number) => formatMinuteOfDay(Math.floor(minute / 30) * 30);
+    const row = (s: PlanStop, note: string) => <RideRow key={s.ride.id} ride={s.ride} usual={s.wait} note={note} />;
+    return (
+        <div className="lm-stack lm-columns">
+            {early.length > 0 && (
+                <Panel title="Also ride early" intro="Usual waits at opening. These lines build the most as the day goes on.">
+                    <Rows>{early.map((s) => row(s, `Usually about ${s.peakWait} min by ${slot(s.peakAt)}`))}</Rows>
+                </Panel>
+            )}
+            {plan.late.length > 0 && (
+                <Panel title="Leave for the evening" intro="Usual waits late in the day, once these long lines have drained.">
+                    <Rows>{plan.late.slice(0, 4).map((s) => row(s, `Around ${slot(s.at)}, down from ${s.peakWait} at ${slot(s.peakAt)}`))}</Rows>
+                </Panel>
+            )}
+        </div>
+    );
+}
+
+/** How much is running in each park, and how long the lines are on average. */
+function ParkPulse({ summaries }: { summaries: { park: ParkMeta; summary: ParkSummary; running: number }[] }) {
+    return (
+        <Panel title="How the parks are running">
+            <div style={{ display: "grid", gap: 7, gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,300px),1fr))" }}>
+                {summaries.map(({ park, summary, running }) => (
+                    <Link key={park.slug} href={`/wait-times?park=${park.slug}`} className="lm-row lm-row-link">
                         <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: "50%", background: park.hue, flex: "none" }} />
                         <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ fontWeight: 700, fontSize: 15, color: "var(--ink)" }}>{park.label}</div>
-                            <div style={{ fontSize: 12.5, color: "var(--ink-3)" }}>
-                                {summary.openCount} of {summary.total} running{summary.downCount > 0 ? ` · ${summary.downCount} temporarily down` : ""}
+                            <div style={{ fontWeight: 700, fontSize: 15 }}>{park.label}</div>
+                            <div style={{ fontSize: 13, lineHeight: 1.4, color: "var(--ink-2)" }}>
+                                {running} of {summary.total} rides running{summary.downCount > 0 ? `, ${summary.downCount} temporarily down` : ""}
+                                {summary.busiestId && <><br />Longest: {summary.busiest}, {summary.busiestWait} min</>}
                             </div>
                         </div>
-                        <div style={{ textAlign: "right", flex: "none" }}>
-                            <span style={{ fontWeight: 800, fontSize: 21, color: summary.openCount ? waitColor(summary.avgWait) : "var(--ink-3)", fontVariantNumeric: "tabular-nums" }}>{summary.openCount ? summary.avgWait : "—"}</span>
-                            {summary.openCount > 0 && <span style={{ fontSize: 12, color: "var(--ink-3)", marginLeft: 3 }}>min avg</span>}
-                        </div>
+                        {summary.openCount > 0 && (
+                            <div style={{ flex: "none", textAlign: "right", lineHeight: 1.15 }}>
+                                <div style={{ fontWeight: 800, fontSize: 23, color: waitColor(summary.avgWait), fontVariantNumeric: "tabular-nums" }}>{summary.avgWait}</div>
+                                <div style={{ fontSize: 12.5, color: "var(--ink-3)" }}>min average</div>
+                            </div>
+                        )}
                     </Link>
                 ))}
-                {busiestId && (
-                    <Link href={`/wait-times/${busiestId}`} className="lm-row-link" style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 14px", borderRadius: 14, background: "var(--card-2)", textDecoration: "none" }}>
-                        <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: "50%", background: "var(--busy)", flex: "none" }} />
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ fontWeight: 700, fontSize: 15, color: "var(--ink)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{busiest}</div>
-                            <div style={{ fontSize: 12.5, color: "var(--ink-3)" }}>Longest line right now</div>
-                        </div>
-                        <div style={{ textAlign: "right", flex: "none" }}>
-                            <span style={{ fontWeight: 800, fontSize: 21, color: waitColor(busiestWait), fontVariantNumeric: "tabular-nums" }}>{busiestWait}</span>
-                            <span style={{ fontSize: 12, color: "var(--ink-3)", marginLeft: 3 }}>min</span>
-                        </div>
-                    </Link>
-                )}
             </div>
-        </div>
+        </Panel>
+    );
+}
+
+// The real labels with example values, so the legend looks like what it explains.
+const SAMPLE_GO: RideAdvice = { kind: "go", title: "", detail: "", at: "2026-06-02T22:00:00Z", wait: 60 };
+
+/** The three kinds of number on the site, each shown as it appears and explained. */
+function NumbersLegend() {
+    return (
+        <Panel title="What the numbers mean" href="/how-it-works" linkLabel="How it works">
+            <dl className="lm-legend lm-legend-3">
+                <div>
+                    <dt><span style={{ fontSize: 23, color: "var(--mod)" }}>40</span><span style={{ marginLeft: 4, fontSize: 13, color: "var(--ink-3)" }}>min</span></dt>
+                    <dd>The <Link href="/how-it-works#posted" className="lm-link">posted wait</Link>: what the sign at the ride says, checked every minute while you watch.</dd>
+                </div>
+                <div>
+                    <dt><UsualBadge verdict={{ kind: "quieter", usual: 55, delta: -15, label: "", short: "15 min under usual", color: "var(--open)" }} style={{ fontSize: 14.5 }} /></dt>
+                    <dd>How that compares with <Link href="/how-it-works#usual" className="lm-link">what&apos;s usual</Link> for this ride at this hour, from the last four weeks.</dd>
+                </div>
+                <div>
+                    <dt><OutlookLine advice={SAMPLE_GO} style={{ fontSize: 14.5 }} /></dt>
+                    <dd>Where the <Link href="/how-it-works#forecast" className="lm-link">forecast</Link> expects the line to be. Shown only when timing makes a clear difference.</dd>
+                </div>
+            </dl>
+        </Panel>
     );
 }

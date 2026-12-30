@@ -39,7 +39,7 @@ export function ThemeToggle() {
             aria-label={isNight ? "Switch to day theme" : "Switch to night theme"}
             title={isNight ? "Switch to day" : "Switch to night"}
             className="lm-icon-btn"
-            style={{ width: 42, height: 42, border: "1px solid var(--line)" }}
+            style={{ borderColor: "var(--line)" }}
         >
             {isNight ? <MoonIcon /> : <SunIcon />}
         </button>

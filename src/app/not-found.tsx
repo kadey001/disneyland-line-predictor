@@ -5,7 +5,8 @@ export default function NotFound() {
     return (
         <section style={{ width: 'min(720px,100%)', margin: '0 auto', padding: 'clamp(40px,10vh,110px) clamp(16px,3vw,30px)' }}>
             <Notice
-                title="This page wandered off"
+                headingLevel={1}
+                title="Page not found"
                 action={
                     <>
                         <Link href="/wait-times" className="lm-btn lm-btn-gold">See wait times</Link>
@@ -13,7 +14,7 @@ export default function NotFound() {
                     </>
                 }
             >
-                The page you&apos;re looking for doesn&apos;t exist — it may have moved, or the link may be mistyped.
+                There&apos;s nothing at this address. The link may be mistyped, or the page may have moved.
             </Notice>
         </section>
     )
