@@ -1,0 +1,569 @@
+/*
+ * Browse page (/wait-times): ride rows and cards, and the control bar.
+ *
+ * A ride has one markup and two layouts. The row is the default; the custom
+ * properties on .br-grid switch it to a card on wide screens, or wherever the
+ * visitor asked for cards. That lets the server render it without knowing the
+ * screen size, and nothing moves on hydration.
+ */
+
+.br {
+  width: min(1180px, 100%);
+  margin: 0 auto;
+  padding: clamp(18px, 3.4vh, 38px) clamp(16px, 3vw, 30px) clamp(60px, 8vh, 90px);
+
+  /* Text-safe versions of the status hues: the day palette's are too light for
+     small type on a pale card. */
+  --br-good: color-mix(in srgb, var(--open) 62%, #0b2a1e);
+  --br-mod: color-mix(in srgb, var(--mod) 50%, #33200a);
+  --br-busy: color-mix(in srgb, var(--busy) 66%, #3d0f05);
+  --br-dim: color-mix(in srgb, var(--ink-2) 88%, var(--ink-3));
+  /* Text straight on the sky, which is mid-blue by day. */
+  --br-lead: color-mix(in srgb, var(--ink-2) 65%, var(--ink));
+  --br-surface: rgba(255, 255, 255, 0.78);
+  --br-bar: rgba(240, 247, 255, 0.96);
+}
+.dark .br {
+  --br-good: var(--open);
+  --br-mod: var(--mod);
+  --br-busy: var(--busy);
+  --br-dim: color-mix(in srgb, var(--ink-2) 78%, var(--ink-3));
+  --br-lead: var(--ink-2);
+  --br-surface: rgba(34, 27, 76, 0.72);
+  --br-bar: rgba(29, 23, 66, 0.96);
+}
+
+[data-tone="good"] { --tone: var(--br-good); }
+[data-tone="mod"] { --tone: var(--br-mod); }
+[data-tone="busy"] { --tone: var(--br-busy); }
+[data-tone="dim"] { --tone: var(--br-dim); }
+[data-tone="ink"] { --tone: var(--ink-2); }
+
+/* ---------- Heading ---------- */
+
+.br-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 4px 18px;
+  margin-bottom: clamp(12px, 2vh, 20px);
+}
+.br-title {
+  margin: 0;
+  font-weight: 700;
+  font-size: clamp(29px, 4.6vw, 46px);
+  line-height: 1.05;
+  letter-spacing: -0.3px;
+}
+.br-sub {
+  margin: 6px 0 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--br-lead);
+}
+
+/* ---------- Controls ---------- */
+
+.br-find {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.br-search {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.br-search > svg {
+  position: absolute;
+  left: 15px;
+  top: 15px;
+  z-index: 1;
+  color: var(--br-dim);
+  pointer-events: none;
+}
+/* 16px keeps iOS from zooming the page when the field takes focus. */
+.br .lm-input {
+  font-size: 16px;
+}
+.br .lm-input::placeholder {
+  color: var(--br-dim);
+}
+.br-clear {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.br-seg {
+  display: flex;
+  gap: 2px;
+  padding: 1px;
+  border-radius: 14px;
+  background: var(--card-2);
+  border: 1px solid var(--line-2);
+}
+.br-seg button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink-2);
+  font-weight: 700;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.br-seg button[aria-pressed="true"] {
+  background: linear-gradient(180deg, var(--gold-2), var(--gold));
+  color: var(--on-gold);
+}
+.br-park {
+  flex: none;
+}
+.br-park button {
+  flex: 1 1 auto;
+}
+.br-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--hue, var(--gold));
+}
+/* The dot has to stay visible on the gold selected segment. */
+.br-seg button[aria-pressed="true"] .br-dot {
+  box-shadow: 0 0 0 1.5px var(--on-gold);
+}
+
+/* On a phone only sort and the two toggles stay on screen while scrolling;
+   where there is room the park switch joins them (see .br-bar below). */
+.br-bar {
+  display: contents;
+}
+.br-tools {
+  position: sticky;
+  top: calc(var(--br-header, 70px) + 6px);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px -6px 0;
+  padding: 5px;
+  border-radius: 18px;
+  background: var(--br-bar);
+  border: 1px solid var(--line);
+  box-shadow: 0 14px 30px -22px rgba(0, 0, 0, 0.7);
+}
+.br-sort {
+  position: relative;
+  flex: 1 1 120px;
+  min-width: 0;
+  color: var(--ink);
+}
+.br-sort svg {
+  position: absolute;
+  top: 14px;
+  pointer-events: none;
+  color: var(--br-dim);
+}
+.br-sort svg:first-child {
+  left: 11px;
+}
+.br-sort svg:last-child {
+  right: 9px;
+}
+.br-sort select {
+  appearance: none;
+  width: 100%;
+  height: 44px;
+  padding: 0 28px 0 33px;
+  border: 1px solid transparent;
+  border-radius: 13px;
+  background: var(--card-2);
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.br-sort option {
+  background: var(--popover);
+  color: var(--popover-foreground);
+}
+.br-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  min-height: 44px;
+  padding: 0 11px;
+  border-radius: 13px;
+  border: 1px solid transparent;
+  background: var(--card-2);
+  color: var(--ink-2);
+  font-weight: 700;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.br-toggle[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--card-3);
+  border-color: var(--hue, var(--gold));
+}
+.br-count {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--br-dim);
+}
+
+/* Between the controls and the rides: why this order, and how much is hidden. */
+.br-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 14px;
+  min-height: 12px;
+  padding: 0 2px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--br-lead);
+}
+.br-hints p {
+  margin: 11px 0;
+}
+.br-link {
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* The sort's name matters more than its icon when they compete for room. */
+@media (max-width: 429px) {
+  .br-sort svg:first-child {
+    display: none;
+  }
+  .br-sort select {
+    padding-left: 12px;
+  }
+}
+@media (max-width: 374px) {
+  .br-seg button {
+    padding: 0 7px;
+    font-size: 13px;
+  }
+  .br-toggle {
+    padding: 0 8px;
+  }
+}
+
+@media (min-width: 860px) {
+  .br-bar {
+    position: sticky;
+    top: calc(var(--br-header, 82px) + 8px);
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 -6px;
+    padding: 5px;
+    border-radius: 19px;
+    background: var(--br-bar);
+    border: 1px solid var(--line);
+    box-shadow: 0 14px 30px -22px rgba(0, 0, 0, 0.7);
+  }
+  .br-bar .br-tools {
+    position: static;
+    flex: 1;
+    justify-content: flex-end;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .br-bar .br-park {
+    padding: 0;
+    border-color: transparent;
+    background: none;
+  }
+  .br-sort {
+    flex: 0 1 230px;
+  }
+}
+
+/* A phone on its side has no height to give away. */
+@media (max-height: 460px) {
+  .br-tools,
+  .br-bar {
+    position: static;
+  }
+}
+
+/* ---------- Rides ---------- */
+
+.br-grid {
+  --cols: minmax(0, 1fr);
+  --gap: 7px;
+  --tpl: "wait name fav" auto "wait info fav" auto / 58px minmax(0, 1fr) 44px;
+  --align: center;
+  --pad: 9px 4px 9px 12px;
+  --min-h: 68px;
+  --col-gap: 10px;
+  --name: 18.5px;
+  --content: center;
+  --name-top: 0px;
+  /* Two lines, so rows keep their height as the usual-wait notes arrive. */
+  --info-h: 37px;
+  --wait-gap: 0;
+  --num: 29px;
+  --word: 14px;
+  --stack: column;
+  --stack-align: center;
+  --stack-gap: 1px;
+  /* Row: park and notes flow together. Card: each gets its own grid area. */
+  --info: flex;
+  --extra: contents;
+  --spark: none;
+  display: grid;
+  gap: var(--gap);
+  grid-template-columns: var(--cols);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.br-grid > li {
+  display: grid;
+  min-width: 0;
+}
+.br-grid[data-view="cards"] {
+  --cols: repeat(auto-fill, minmax(min(100%, 258px), 1fr));
+  --gap: clamp(10px, 1.3vw, 16px);
+  --tpl: "name name fav" auto "park park park" auto "wait spark spark" 1fr "notes notes notes" auto / auto minmax(0, 1fr) 44px;
+  --align: start;
+  --pad: 8px 10px 14px 18px;
+  --min-h: 176px;
+  --col-gap: 8px;
+  --name: 22px;
+  --name-top: 10px;
+  --content: stretch;
+  --park-top: 3px;
+  --info-h: 0;
+  --wait-gap: 8px;
+  --num: 40px;
+  --word: 21px;
+  --stack: row;
+  --stack-align: baseline;
+  --stack-gap: 5px;
+  --info: contents;
+  --extra: flex;
+  --spark: block;
+}
+@media (min-width: 700px) {
+  /* Cards are the default where there is room: same values as above. */
+  .br-grid[data-view="auto"] {
+    --cols: repeat(auto-fill, minmax(min(100%, 258px), 1fr));
+    --gap: clamp(10px, 1.3vw, 16px);
+    --tpl: "name name fav" auto "park park park" auto "wait spark spark" 1fr "notes notes notes" auto / auto minmax(0, 1fr) 44px;
+    --align: start;
+    --pad: 8px 10px 14px 18px;
+    --min-h: 176px;
+    --col-gap: 8px;
+    --name: 22px;
+    --name-top: 10px;
+  --content: stretch;
+  --park-top: 3px;
+  --info-h: 0;
+  --wait-gap: 8px;
+    --num: 40px;
+    --word: 21px;
+    --stack: row;
+    --stack-align: baseline;
+    --stack-gap: 5px;
+    --info: contents;
+    --extra: flex;
+    --spark: block;
+  }
+  .br-grid[data-view="list"] {
+    --cols: repeat(auto-fill, minmax(min(100%, 440px), 1fr));
+    --gap: 8px 14px;
+    --info-h: 0;
+  }
+}
+
+/* No backdrop blur here, unlike .lm-panel: a page of blurred layers over a
+   fixed background makes scrolling stutter on a phone. */
+.br-ride {
+  position: relative;
+  display: grid;
+  grid-template: var(--tpl);
+  align-items: var(--align);
+  align-content: var(--content);
+  column-gap: var(--col-gap);
+  min-height: var(--min-h);
+  padding: var(--pad);
+  overflow: hidden;
+  border-radius: 17px;
+  background: var(--br-surface);
+  border: 1px solid var(--line);
+  transition: border-color 0.2s ease;
+}
+.br-ride::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: var(--hue);
+}
+@media (hover: hover) {
+  .br-ride:hover {
+    border-color: color-mix(in srgb, var(--gold) 60%, transparent);
+  }
+}
+.br-ride:active {
+  border-color: var(--gold);
+}
+
+.br-name {
+  grid-area: name;
+  margin: 0;
+  padding-top: var(--name-top);
+  font-weight: 700;
+  font-size: var(--name);
+  line-height: 1.1;
+  color: var(--ink);
+}
+.br-fav {
+  grid-area: fav;
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--br-dim);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .br-fav:hover {
+    background: var(--card-2);
+    color: var(--ink);
+  }
+}
+
+.br-wait {
+  grid-area: wait;
+  align-self: center;
+  display: flex;
+  flex-direction: var(--stack);
+  align-items: var(--stack-align);
+  gap: var(--stack-gap);
+  color: var(--tone);
+  margin: var(--wait-gap) 0;
+  text-align: center;
+}
+.br-num {
+  font-weight: 800;
+  font-size: var(--num);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.br-unit {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--br-dim);
+}
+.br-word {
+  font-weight: 800;
+  font-size: var(--word);
+  line-height: 1.15;
+}
+
+.br-info {
+  grid-area: info;
+  display: var(--info);
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: start;
+  gap: 2px 12px;
+  min-height: var(--info-h);
+  margin-top: 3px;
+}
+.br-parkname,
+.br-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.br-parkname {
+  grid-area: park;
+  padding-top: var(--park-top, 0);
+  font-weight: 600;
+  color: var(--br-dim);
+}
+.br-extra {
+  grid-area: notes;
+  display: var(--extra);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-height: 39px;
+}
+.br-note {
+  font-weight: 700;
+  color: var(--tone);
+}
+.br-note svg {
+  flex: none;
+}
+.br-spark {
+  grid-area: spark;
+  align-self: center;
+  justify-self: end;
+  display: var(--spark);
+  padding-right: 6px;
+  color: var(--tone);
+}
+.br-spark svg {
+  display: block;
+}
+.br-spark span {
+  display: block;
+  margin-top: 1px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--br-dim);
+}

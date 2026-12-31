@@ -1,39 +1,17 @@
 'use client'
 
 import { useEffect } from 'react'
-import { logNetworkError, createRequestContext } from '@/lib/error-logger'
 
+/**
+ * Last-resort logging for promise rejections nobody handled, with the page they
+ * happened on. (The browser already reports uncaught exceptions itself.)
+ */
 export function useErrorHandler() {
     useEffect(() => {
-        const handleError = (error: ErrorEvent) => {
-            logNetworkError('Global JavaScript error', error.error, {
-                ...createRequestContext(),
-                filename: error.filename,
-                lineno: error.lineno,
-                colno: error.colno,
-            })
+        const onRejection = (event: PromiseRejectionEvent) => {
+            console.error(`Unhandled promise rejection on ${window.location.pathname}:`, event.reason)
         }
-
-        const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
-            // Check if this is a network-related error
-            const isNetworkError = event.reason &&
-                (event.reason.message?.includes('fetch failed') ||
-                    event.reason.code === 'ECONNRESET' ||
-                    event.reason.code === 'UND_ERR_SOCKET')
-
-            if (isNetworkError) {
-                logNetworkError('Unhandled network promise rejection', event.reason, createRequestContext())
-            } else {
-                console.error('Unhandled promise rejection:', event.reason)
-            }
-        }
-
-        window.addEventListener('error', handleError)
-        window.addEventListener('unhandledrejection', handleUnhandledRejection)
-
-        return () => {
-            window.removeEventListener('error', handleError)
-            window.removeEventListener('unhandledrejection', handleUnhandledRejection)
-        }
+        window.addEventListener('unhandledrejection', onRejection)
+        return () => window.removeEventListener('unhandledrejection', onRejection)
     }, [])
 }

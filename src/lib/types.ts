@@ -101,6 +101,10 @@ export interface LiveWaitTimeEntry {
     rideId: string;
     rideName: string;
     waitTime: number | null;
+    // Latest crowdsourced measured wait (rollup P50, minutes) — the "actual"
+    // counterpart to the posted waitTime. null/absent when there is no crowd
+    // data for the ride yet (or the API predates the rollup join).
+    measuredWait?: number | null;
     status: string;
     lastUpdated: string; // ISO date string
     forecast?: {
@@ -108,6 +112,17 @@ export interface LiveWaitTimeEntry {
         waitTime: number;
         time: string; // ISO date string
     }[];
+}
+
+// One crowdsourced measured-wait bucket — the "actual" time series that
+// parallels RideHistoryEntry. Waits are in minutes.
+export interface MeasuredWaitEntry {
+    bucketStart: string; // ISO date string (UTC bucket start)
+    waitP50: number;
+    waitP25: number;
+    waitP75: number;
+    sampleCount: number;
+    meanConfidence: number; // 0..1
 }
 
 export interface RideHistoryEntry {
@@ -129,10 +144,35 @@ export interface ParkAtlasEntry {
     rides: AttractionAtlasEntry[];
 }
 
+// One forward model-forecast point for a ride (from ride_prediction): the
+// predicted posted wait at a future target time, with a P25/P75 band. Minutes.
+export interface PredictionEntry {
+    targetTime: string; // ISO date string (UTC)
+    horizonMin: number;
+    predictedWait: number;
+    lowerWait: number;
+    upperWait: number;
+    modelVersion: string;
+}
+
 export type GroupedRidesHistory = Record<string, RideHistoryEntry[]>;
+
+// Crowdsourced measured-wait series, keyed by rideId (parallel to
+// GroupedRidesHistory). Empty/absent until rollups exist for a ride.
+export type GroupedMeasuredWaits = Record<string, MeasuredWaitEntry[]>;
+
+// Forward model forecast per ride (from ride_prediction), keyed by rideId and
+// ordered by targetTime. Absent until the batch predict job has run for a ride.
+export type GroupedPredictions = Record<string, PredictionEntry[]>;
 
 export interface WaitTimesResponse {
     liveWaitTime: LiveWaitTimeEntry[];
     attractionAtlas: ParkAtlasEntry[];
     groupedRidesHistory: GroupedRidesHistory;
+    // Present once the API is deployed with the rollup join; optional so the
+    // client stays compatible with an older API that omits it.
+    groupedMeasuredWaits?: GroupedMeasuredWaits;
+    // Present once the API is deployed with the prediction join; optional for
+    // the same backward-compatibility reason.
+    groupedPredictions?: GroupedPredictions;
 }

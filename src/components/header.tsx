@@ -1,19 +1,20 @@
 "use client";
 
+import { Suspense } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { HeartIcon, SparkleIcon } from "@/components/bits";
+import { useFavorites } from "@/hooks/use-favorites";
 
 const NAV = [
-    { label: "Home", href: "/" },
-    { label: "Wait Times", href: "/wait-times" },
+    { label: "Home", href: "/", className: "lm-seg lm-nav-home" },
+    { label: "Wait Times", href: "/wait-times", className: "lm-seg" },
+    { label: "How it works", href: "/how-it-works", className: "lm-seg lm-nav-how" },
 ];
 
 export default function Header() {
     const pathname = usePathname();
-
-    const isActive = (href: string) =>
-        href === "/" ? pathname === "/" : pathname.startsWith("/wait-times");
 
     return (
         <header
@@ -24,72 +25,78 @@ export default function Header() {
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
-                gap: 14,
-                padding: "clamp(11px,1.6vw,16px) clamp(14px,3vw,30px)",
-                backdropFilter: "blur(16px)",
-                WebkitBackdropFilter: "blur(16px)",
+                gap: 8,
+                padding: "8px clamp(10px,3vw,30px)",
+                backdropFilter: "blur(12px)",
+                WebkitBackdropFilter: "blur(12px)",
                 background: "var(--header)",
                 borderBottom: "1px solid var(--line-2)",
             }}
         >
-            <Link href="/" style={{ display: "flex", alignItems: "center", gap: 10, textDecoration: "none" }}>
-                <svg viewBox="0 0 24 24" width="24" height="24" style={{ filter: "drop-shadow(0 0 7px var(--glow))", flex: "none" }} aria-hidden="true">
-                    <path d="M12 2 L13.7 9.1 L21 11 L13.7 12.9 L12 22 L10.3 12.9 L3 11 L10.3 9.1 Z" style={{ fill: "var(--gold)" }} />
-                </svg>
-                <span className="font-serif" style={{ fontWeight: 700, fontSize: "clamp(21px,2.4vw,27px)", letterSpacing: ".4px", lineHeight: 1 }}>
-                    <span style={{ color: "var(--ink)" }}>Line</span> <span style={{ color: "var(--gold)" }}>Magic</span>
+            <Link
+                href="/"
+                aria-label="Line Magic home"
+                aria-current={pathname === "/" ? "page" : undefined}
+                style={{ display: "flex", alignItems: "center", gap: 9, minHeight: 44, textDecoration: "none", borderRadius: 10, flex: "none" }}
+            >
+                <span className="lm-brand-mark" style={{ lineHeight: 0 }}><SparkleIcon size={24} glow /></span>
+                <span className="font-serif lm-wordmark" style={{ fontWeight: 700, fontSize: "clamp(20px,2.4vw,27px)", letterSpacing: ".4px", lineHeight: 1, whiteSpace: "nowrap" }}>
+                    <span style={{ color: "var(--ink)" }}>Line</span> <span style={{ color: "var(--gold-2)" }}>Magic</span>
                 </span>
             </Link>
 
-            <div style={{ display: "flex", alignItems: "center", gap: "clamp(4px,1vw,10px)" }}>
-                <nav
-                    style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 2,
-                        background: "var(--card-2)",
-                        border: "1px solid var(--line-2)",
-                        borderRadius: 999,
-                        padding: 4,
-                    }}
-                >
-                    {NAV.map((n) => {
-                        const active = isActive(n.href);
-                        return (
-                            <Link
-                                key={n.href}
-                                href={n.href}
-                                style={{
-                                    position: "relative",
-                                    color: "var(--ink)",
-                                    fontWeight: 700,
-                                    fontSize: "clamp(13px,1.3vw,14.5px)",
-                                    padding: "9px clamp(12px,1.6vw,18px)",
-                                    borderRadius: 999,
-                                    minHeight: 40,
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    textDecoration: "none",
-                                }}
-                            >
-                                {active && (
-                                    <span
-                                        style={{
-                                            position: "absolute",
-                                            inset: 0,
-                                            borderRadius: 999,
-                                            background: "linear-gradient(180deg,var(--glow),rgba(236,199,100,.06))",
-                                            border: "1px solid var(--line)",
-                                        }}
-                                    />
-                                )}
-                                <span style={{ position: "relative" }}>{n.label}</span>
-                            </Link>
-                        );
-                    })}
-                </nav>
+            <div style={{ display: "flex", alignItems: "center", gap: "clamp(5px,1vw,10px)" }}>
+                {/* Which of "Wait Times" and "Saved" is current depends on ?show=,
+                    which isn't known while a static page is being prerendered. */}
+                <Suspense fallback={<HeaderNav pathname={pathname} savedView={false} />}>
+                    <HeaderNavWithQuery pathname={pathname} />
+                </Suspense>
                 <ThemeToggle />
             </div>
         </header>
+    );
+}
+
+function HeaderNavWithQuery({ pathname }: { pathname: string }) {
+    const show = useSearchParams().get("show");
+    const savedView = pathname === "/wait-times" && show === "saved";
+    return <HeaderNav pathname={pathname} savedView={savedView} />;
+}
+
+function HeaderNav({ pathname, savedView }: { pathname: string; savedView: boolean }) {
+    const { count } = useFavorites();
+    const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href) && !savedView);
+
+    return (
+        <nav aria-label="Main" style={{ display: "flex", alignItems: "center", gap: "clamp(5px,1vw,10px)" }}>
+            <div className="lm-seg-group" style={{ borderRadius: 999, flexWrap: "nowrap", gap: 2, padding: 2 }}>
+                {NAV.map((n) => (
+                    <Link
+                        key={n.href}
+                        href={n.href}
+                        className={n.className}
+                        aria-current={isActive(n.href) ? "page" : undefined}
+                        style={{ display: "inline-flex", alignItems: "center", borderRadius: 999, textDecoration: "none", fontSize: "clamp(13px,1.3vw,14.5px)", padding: "8px clamp(10px,1.6vw,18px)" }}
+                    >
+                        {n.label}
+                    </Link>
+                ))}
+            </div>
+            <Link
+                href="/wait-times?show=saved"
+                className="lm-icon-btn"
+                aria-label={count > 0 ? `Saved rides (${count})` : "Saved rides"}
+                aria-current={savedView ? "page" : undefined}
+                title="Saved rides"
+                style={{ borderColor: "var(--line)" }}
+            >
+                {savedView ? <span style={{ display: "flex", ["--gold" as string]: "var(--on-gold)" }}><HeartIcon filled size={17} /></span> : <HeartIcon filled={count > 0} size={17} />}
+                {count > 0 && (
+                    <span aria-hidden="true" style={{ position: "absolute", top: -4, right: -4, minWidth: 18, height: 18, padding: "0 5px", borderRadius: 999, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, fontWeight: 800, color: "var(--on-gold)", background: "var(--gold-fill)" }}>
+                        {count}
+                    </span>
+                )}
+            </Link>
+        </nav>
     );
 }

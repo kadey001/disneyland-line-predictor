@@ -1,22 +1,24 @@
 import type { NextConfig } from "next";
+import { securityHeaders } from "./src/lib/security-headers";
 
 const nextConfig: NextConfig = {
-  output: 'standalone',
-  // Optimize for Cloud Run
-  compress: true,
+  // Self-contained server for Dockerfile.production; Vercel ignores it.
+  output: "standalone",
   poweredByHeader: false,
-  generateEtags: false,
-  // Environment variables that should be available at build time
-  env: {
-    WAIT_TIMES_API_URL: process.env.WAIT_TIMES_API_URL,
-  },
-  images: {
-    remotePatterns: [new URL('https://kcr90ci7l2.ufs.sh/**')],
-    localPatterns: [
+  async headers() {
+    return [
       {
-        pathname: '/**',
+        source: "/:path*",
+        headers: securityHeaders({
+          isDev: process.env.NODE_ENV === "development",
+          isPreview: process.env.VERCEL_ENV === "preview",
+        }),
       },
-    ],
+      {
+        source: "/icons/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=604800" }],
+      },
+    ];
   },
 };
 

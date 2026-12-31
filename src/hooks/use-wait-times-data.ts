@@ -1,189 +1,160 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
-import { WaitTimesResponse, LiveWaitTimeEntry } from '@/lib/types';
-import { useRefresh } from '@/hooks/use-refresh';
+import { useCallback, useEffect, useRef, useState } from "react";
+import { nextPollDelay } from "@/lib/polling";
+import type { WaitTimesResponse } from "@/lib/types";
+import { mergeWaitTimesData, normalizeResponse, type RawWaitTimesResponse } from "@/lib/wait-times-merge";
 
-// Server-injected metadata fields that should not be merged into client state
-type ResponseMeta = { _cachedAt?: string; _fromCache?: boolean; _cacheSource?: string };
-type RawWaitTimesResponse = WaitTimesResponse & ResponseMeta;
-
+/** Coming back to the tab refreshes immediately if the data is at least this old. */
+const REFRESH_ON_RETURN_MS = 30_000;
+/** A little over the server's own upstream timeout; without it one hung request would stop polling for good. */
+const REQUEST_TIMEOUT_MS = 30_000;
 /**
- * Strips server-injected cache metadata and returns a clean, history-sorted
- * WaitTimesResponse. Used by both the explicit fetch and the poll paths so the
- * two stay in sync and `_fromCache`/`_cachedAt` never leak into app state.
+ * The all-rides poll carries about four hours of history. After a longer gap
+ * (a laptop asleep), it can't fill the hole, so the ride's own history is
+ * fetched again.
  */
-function normalizeResponse(raw: RawWaitTimesResponse): WaitTimesResponse {
-    const { _cachedAt, _fromCache, _cacheSource, ...data } = raw;
-    void _cachedAt; void _fromCache; void _cacheSource;
+const RIDE_HISTORY_GAP_MS = 3 * 60 * 60 * 1000;
 
-    const sortedHistory = Object.keys(data.groupedRidesHistory || {}).reduce((acc, rId) => {
-        acc[rId] = [...(data.groupedRidesHistory![rId] || [])]
-            .sort((a, b) => new Date(a.snapshotTime).getTime() - new Date(b.snapshotTime).getTime());
-        return acc;
-    }, {} as WaitTimesResponse['groupedRidesHistory']);
-
-    return {
-        ...data,
-        liveWaitTime: data.liveWaitTime ?? [],
-        groupedRidesHistory: sortedHistory,
-    };
-}
+const UNREACHABLE = "Couldn't reach the wait-times service.";
 
 interface UseWaitTimesDataProps {
+    /** Server-rendered snapshot; when present the first paint needs no fetch. */
     initialData?: WaitTimesResponse | null;
+    /** On a detail page: also keep this ride's full-day history loaded. */
     selectedRideId?: string;
 }
 
-function mergeWaitTimesData(prevData: WaitTimesResponse | null, newData: WaitTimesResponse): WaitTimesResponse {
-    if (!prevData) return newData;
-
-    // Merge live wait times by rideId over the UNION of both lists. Mapping only
-    // over prevData would silently drop rides that first appear in newData (e.g.
-    // a ride that opens mid-session). Update an existing ride when the new entry
-    // is newer, or when the existing one has gone stale (>10 min old).
-    const STALE_MS = 10 * 60 * 1000;
-    const liveById = new Map<string, LiveWaitTimeEntry>();
-    (prevData.liveWaitTime ?? []).forEach(ride => liveById.set(ride.rideId, ride));
-    (newData.liveWaitTime ?? []).forEach(newRide => {
-        const existing = liveById.get(newRide.rideId);
-        if (!existing) {
-            liveById.set(newRide.rideId, newRide);
-            return;
-        }
-        const existingTime = new Date(existing.lastUpdated).getTime();
-        const newTime = new Date(newRide.lastUpdated).getTime();
-        const existingIsStale = Date.now() - existingTime > STALE_MS;
-        if (newTime > existingTime || existingIsStale) {
-            liveById.set(newRide.rideId, newRide);
-        }
-    });
-    const mergedLiveWaitTime = Array.from(liveById.values());
-
-    // Merge history data - append new points and deduplicate by snapshotTime
-    const mergedHistory = { ...prevData.groupedRidesHistory };
-    Object.keys(newData.groupedRidesHistory || {}).forEach(rideId => {
-        const existingRideHistory = mergedHistory[rideId] || [];
-        const newRideHistory = newData.groupedRidesHistory![rideId] || [];
-        
-        const historyMap = new Map();
-        
-        existingRideHistory.forEach(entry => {
-            historyMap.set(entry.snapshotTime, entry);
-        });
-        
-        newRideHistory.forEach(entry => {
-            historyMap.set(entry.snapshotTime, {
-                ...entry,
-                snapshotTime: entry.snapshotTime
-            });
-        });
-        
-        mergedHistory[rideId] = Array.from(historyMap.values())
-            .sort((a, b) => new Date(a.snapshotTime).getTime() - new Date(b.snapshotTime).getTime());
-    });
-
-    return {
-        ...prevData,
-        ...newData,
-        liveWaitTime: mergedLiveWaitTime,
-        groupedRidesHistory: mergedHistory
-    };
+class RequestError extends Error {
+    constructor(message: string, readonly retryAfterMs = 0) {
+        super(message);
+    }
 }
 
-export function useWaitTimesData({ 
-    initialData = null,
-    selectedRideId
-}: UseWaitTimesDataProps = {}) {
+async function requestWaitTimes(rideId?: string): Promise<WaitTimesResponse> {
+    const url = rideId ? `/api/ride-wait-times?ride_id=${encodeURIComponent(rideId)}` : "/api/ride-wait-times";
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+        const response = await fetch(url, { cache: "no-store", signal: controller.signal });
+        if (response.status === 429) {
+            const seconds = Number(response.headers.get("Retry-After")) || 60;
+            throw new RequestError("Too many requests — slow down a moment.", seconds * 1000);
+        }
+        if (!response.ok) throw new RequestError(UNREACHABLE);
+        return normalizeResponse((await response.json()) as RawWaitTimesResponse);
+    } catch (error) {
+        // The browser's own wording ("Failed to fetch", "signal is aborted") isn't for visitors.
+        throw error instanceof RequestError ? error : new RequestError(UNREACHABLE);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/**
+ * Live wait-times state for a page: seeds from the server render, then keeps
+ * itself fresh — on an interval while the tab is visible (backing off while
+ * requests fail), and immediately when the tab regains focus or the network
+ * returns. A failed refresh keeps the last good data on screen and reports the
+ * error alongside it.
+ */
+export function useWaitTimesData({ initialData = null, selectedRideId }: UseWaitTimesDataProps = {}) {
     const [data, setData] = useState<WaitTimesResponse | null>(initialData);
     const [error, setError] = useState<string | null>(null);
     const [isLoading, setIsLoading] = useState(!initialData);
-    const fetchedRides = useRef<Set<string>>(new Set());
-    // Tracks whether we've ever held data, without forcing fetchData to depend on
-    // the `data` state (which would recreate the callback on every poll).
-    const hasEverHadData = useRef<boolean>(!!initialData);
+    const [isRefreshing, setIsRefreshing] = useState(false);
+    const [lastFetchedAt, setLastFetchedAt] = useState<number | null>(null);
 
-    const fetchData = useCallback(async (rideId?: string) => {
-        try {
-            // Only show the full-screen loading state before we have any data.
-            if (!hasEverHadData.current) setIsLoading(true);
+    const hasData = useRef(!!initialData);
+    const lastAttemptAt = useRef(0);
+    const lastSuccessAt = useRef(0);
+    const failures = useRef(0);
+    const inFlight = useRef<{ rideId?: string; done: Promise<void> } | null>(null);
+    // The ride whose full-day history the current data already includes.
+    const rideLoaded = useRef<string | null>(null);
+    // Set while mounted: queues the next poll, replacing any already queued.
+    const scheduleNext = useRef<((delayMs: number) => void) | null>(null);
 
-            const url = rideId ? `/api/ride-wait-times?ride_id=${rideId}` : '/api/ride-wait-times';
-            const response = await fetch(url, {
-                method: 'GET',
-                // No cache on explicit fetch — ensures page refresh always gets fresh data
-                cache: 'no-store',
-            });
+    const refresh = useCallback((): Promise<void> => {
+        if (inFlight.current && inFlight.current.rideId === selectedRideId) return inFlight.current.done;
 
-            if (!response.ok) {
-                throw new Error(`HTTP error! status: ${response.status}`);
+        const run = async () => {
+            const startedAt = Date.now();
+            lastAttemptAt.current = startedAt;
+            setIsRefreshing(true);
+            if (!hasData.current) setIsLoading(true);
+            let retryAfterMs = 0;
+            try {
+                // The ride's own history is fetched once per ride; after that the
+                // all-rides poll keeps appending the newest samples to it.
+                const covered = rideLoaded.current === selectedRideId && startedAt - lastSuccessAt.current < RIDE_HISTORY_GAP_MS;
+                const needsRide = covered ? undefined : selectedRideId;
+                const [overview, ride] = await Promise.all([
+                    requestWaitTimes(),
+                    needsRide ? requestWaitTimes(needsRide).catch(() => null) : null,
+                ]);
+                setData((prev) => {
+                    const next = mergeWaitTimesData(prev, overview);
+                    return ride ? mergeWaitTimesData(next, ride) : next;
+                });
+                if (needsRide) rideLoaded.current = ride ? needsRide : null;
+                hasData.current = true;
+                failures.current = 0;
+                lastSuccessAt.current = Date.now();
+                setError(null);
+                setLastFetchedAt(lastSuccessAt.current);
+            } catch (err) {
+                failures.current += 1;
+                if (err instanceof RequestError) retryAfterMs = err.retryAfterMs;
+                setError(err instanceof Error ? err.message : UNREACHABLE);
+            } finally {
+                if (inFlight.current === entry) {
+                    inFlight.current = null;
+                    setIsLoading(false);
+                    setIsRefreshing(false);
+                    scheduleNext.current?.(nextPollDelay(failures.current, retryAfterMs));
+                }
             }
+        };
 
-            const responseData = await response.json() as RawWaitTimesResponse;
-            const convertedData = normalizeResponse(responseData);
+        const entry: { rideId?: string; done: Promise<void> } = { rideId: selectedRideId, done: Promise.resolve() };
+        inFlight.current = entry;
+        entry.done = run();
+        return entry.done;
+    }, [selectedRideId]);
 
-            setData(prevData => mergeWaitTimesData(prevData, convertedData));
-            hasEverHadData.current = true;
-            setError(null);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : 'Failed to fetch ride data');
-        } finally {
-            setIsLoading(false);
-        }
-    }, []);
-
-    // Polling function that doesn't set loading state and prevents duplicates
-    const pollData = useCallback(async (rideId?: string) => {
-        try {
-            const url = rideId ? `/api/ride-wait-times?ride_id=${rideId}` : '/api/ride-wait-times';
-            const response = await fetch(url, {
-                method: 'GET',
-                cache: 'default',
-            });
-
-            if (!response.ok) {
-                throw new Error(`HTTP error! status: ${response.status}`);
-            }
-
-            const responseData = await response.json() as RawWaitTimesResponse;
-            const convertedData = normalizeResponse(responseData);
-
-            setData(prevData => mergeWaitTimesData(prevData, convertedData));
-            hasEverHadData.current = true;
-            setError(null);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : 'Failed to fetch ride data');
-        }
-    }, []);
-
-    const hasData = !!data;
     useEffect(() => {
-        // If we have a selected ride, make sure we have fetched its full 24h history.
-        if (selectedRideId && hasData) {
-            if (!fetchedRides.current.has(selectedRideId)) {
-                fetchedRides.current.add(selectedRideId);
-                fetchData(selectedRideId);
-            }
-        } else if (!hasData) {
-            // Initial fetch if no data exists
-            fetchData();
-        }
-    }, [fetchData, selectedRideId, hasData]);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const schedule = (delayMs: number) => {
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                if (document.visibilityState === "visible") refresh();
+                else schedule(delayMs);
+            }, delayMs);
+        };
+        scheduleNext.current = schedule;
 
-    // Poll for updates at a regular interval
-    // Since we no longer have Supabase realtime, polling is always enabled
-    // Data collection happens every 3 minutes, so 90-second polling ensures
-    // users see updates within one polling cycle of them being collected
-    const REFRESH_INTERVAL = 90000; // 90 seconds
-    useRefresh({
-        interval: REFRESH_INTERVAL,
-        refreshFn: () => pollData(),
-        enabled: !!data // Only poll once we have initial data
-    });
+        // Always refresh once on mount: with no seed this is the initial load;
+        // with one it replaces a server snapshot that may be up to a minute old.
+        refresh();
 
-    return {
-        data,
-        error,
-        isLoading,
-        fetchData,
-        refetch: fetchData,
-    };
+        const onReturn = () => {
+            if (document.visibilityState !== "visible") return;
+            if (Date.now() - lastAttemptAt.current >= REFRESH_ON_RETURN_MS) refresh();
+        };
+        const onOnline = () => {
+            if (document.visibilityState === "visible") refresh();
+        };
+        document.addEventListener("visibilitychange", onReturn);
+        window.addEventListener("focus", onReturn);
+        window.addEventListener("online", onOnline);
+
+        return () => {
+            clearTimeout(timer);
+            scheduleNext.current = null;
+            document.removeEventListener("visibilitychange", onReturn);
+            window.removeEventListener("focus", onReturn);
+            window.removeEventListener("online", onOnline);
+        };
+    }, [refresh]);
+
+    return { data, error, isLoading, isRefreshing, lastFetchedAt, refresh };
 }

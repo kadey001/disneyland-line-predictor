@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -49,29 +48,39 @@
 
 /* DAY palette (default :root, no .dark class) */
 :root {
+  color-scheme: light;
   --radius: 0.75rem;
+  --on-gold: #1a1330;
 
   --sky-1: #a9daff;
-  --sky-2: #8bc6f2;
+  --sky-2: #9dd0f5;
   --sky-3: #d9edfb;
   --sky-4: #fff0cd;
   --ink: #222c47;
-  --ink-2: #43527a;
-  --ink-3: #7886a4;
-  --card: rgba(255, 255, 255, 0.66);
-  --card-2: rgba(255, 255, 255, 0.82);
-  --card-3: rgba(255, 255, 255, 0.72);
+  --ink-2: #2f3d60;
+  --ink-3: #44516e;
+  --card: rgba(255, 255, 255, 0.78);
+  --card-2: rgba(255, 255, 255, 0.86);
+  --card-3: rgba(255, 255, 255, 0.94);
   --line: rgba(40, 60, 110, 0.15);
   --line-2: rgba(40, 60, 110, 0.10);
-  --gold: #e0a52e;
-  --gold-2: #f4c75f;
-  --gold-deep: #a9741a;
+  --gold: #b5790c;
+  --gold-2: #7d5200;
+  --gold-deep: #6d4600;
+  /* Gold as a surface (buttons, pressed segments). --gold is for marks and
+     --gold-2 for text, so each can meet its own contrast floor. */
+  --gold-fill: #e6ae3a;
+  --gold-fill-hi: #f6cf73;
+  --focus: #1f3f96;
+  --headline-1: #b85c00;
+  --headline-2: #ab5200;
+  --headline-3: #964400;
   --glow: rgba(224, 165, 46, 0.28);
-  --open: #27a877;
-  --mod: #dd9b1e;
-  --busy: #ef6d44;
-  --down: #9aa6bc;
-  --shadow: 0 24px 60px -34px rgba(60, 90, 160, 0.5);
+  --open: #0a6c4a;
+  --mod: #815300;
+  --busy: #a83210;
+  --down: #515f7a;
+  --shadow: 0 18px 44px -30px rgba(40, 70, 140, 0.45);
   --star: rgba(255, 255, 255, 0);
   --firefly: rgba(255, 210, 120, 0);
   --cloud: rgba(255, 255, 255, 0.8);
@@ -83,7 +92,7 @@
   --card-foreground: var(--ink);
   --popover: #ffffff;
   --popover-foreground: var(--ink);
-  --primary: var(--gold);
+  --primary: var(--gold-fill);
   --primary-foreground: #2a1d05;
   --secondary: var(--card-2);
   --secondary-foreground: var(--ink);
@@ -94,33 +103,40 @@
   --destructive: var(--busy);
   --border: var(--line);
   --input: var(--line);
-  --ring: var(--gold);
-  --header: rgba(255, 255, 255, 0.55);
+  --ring: var(--focus);
+  --header: rgba(236, 246, 255, 0.86);
 }
 
 /* NIGHT palette (default theme, applied via .dark class) */
 .dark {
+  color-scheme: dark;
   --sky-1: #13112e;
   --sky-2: #241a52;
   --sky-3: #3f2168;
   --sky-4: #7d3360;
   --ink: #f7f0e1;
-  --ink-2: #cabde8;
-  --ink-3: #9286b6;
-  --card: rgba(30, 24, 68, 0.5);
-  --card-2: rgba(18, 14, 46, 0.66);
-  --card-3: rgba(44, 34, 92, 0.55);
+  --ink-2: #d9cff1;
+  --ink-3: #bdb3da;
+  --card: rgba(30, 23, 70, 0.76);
+  --card-2: rgba(17, 13, 44, 0.72);
+  --card-3: rgba(58, 45, 116, 0.72);
   --line: rgba(243, 220, 160, 0.18);
   --line-2: rgba(255, 255, 255, 0.07);
   --gold: #ecc764;
   --gold-2: #f7e4ab;
   --gold-deep: #c4922f;
+  --gold-fill: #ecc764;
+  --gold-fill-hi: #f7e4ab;
+  --focus: #f7e4ab;
+  --headline-1: #f7e4ab;
+  --headline-2: #ecc764;
+  --headline-3: #dcae4a;
   --glow: rgba(236, 199, 100, 0.35);
   --open: #63d6a6;
   --mod: #f1c75e;
-  --busy: #ff8a66;
-  --down: #8094b3;
-  --shadow: 0 26px 70px -30px rgba(0, 0, 0, 0.8);
+  --busy: #ff9d7d;
+  --down: #a9b8d2;
+  --shadow: 0 22px 54px -32px rgba(0, 0, 0, 0.8);
   --star: rgba(255, 255, 255, 0.95);
   --firefly: rgba(247, 228, 171, 0.95);
   --cloud: rgba(255, 255, 255, 0);
@@ -131,7 +147,7 @@
   --card-foreground: var(--ink);
   --popover: #1c1742;
   --popover-foreground: var(--ink);
-  --primary: var(--gold);
+  --primary: var(--gold-fill);
   --primary-foreground: #1a1330;
   --secondary: var(--card-2);
   --secondary-foreground: var(--ink);
@@ -142,8 +158,8 @@
   --destructive: var(--busy);
   --border: var(--line);
   --input: var(--line);
-  --ring: var(--gold);
-  --header: rgba(12, 10, 32, 0.45);
+  --ring: var(--focus);
+  --header: rgba(16, 13, 40, 0.86);
 }
 
 @layer base {
@@ -158,28 +174,567 @@
     padding: 0;
   }
 
+  html {
+    background: var(--background);
+    /* Anchors and focus moves must not land under the sticky header. */
+    scroll-padding-top: 88px;
+  }
+
   body {
     min-height: 100vh;
     color: var(--ink);
     font-family: var(--font-mulish), ui-sans-serif, system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
-    background:
-      radial-gradient(135% 95% at 50% 120%, var(--sky-4) 0%, rgba(125, 51, 96, 0) 52%),
-      radial-gradient(120% 80% at 82% -12%, var(--glow) 0%, transparent 46%),
-      linear-gradient(178deg, var(--sky-1) 0%, var(--sky-2) 48%, var(--sky-3) 100%);
-    background-attachment: fixed;
-    transition: background 0.8s ease, color 0.6s ease;
+    /* The sky itself is a fixed layer (.lm-sky); this is what shows before it
+       paints and past the ends of the page. */
+    background: var(--background);
     /* Prevent Radix UI Select from shifting layout */
     margin-right: 0 !important;
   }
 
   ::selection {
-    background: rgba(236, 199, 100, 0.32);
-    color: #fff;
+    background: var(--glow);
+    color: var(--ink);
+  }
+
+  /* One visible, on-brand focus ring for every keyboard-reachable control. */
+  :focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 3px;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
+  }
+
+  main:focus {
+    outline: none;
   }
 
   input::placeholder {
     color: var(--ink-3);
+    opacity: 1;
+  }
+}
+
+@layer components {
+  /* Surface shared by every card and panel. Mostly opaque rather than blurred:
+     a backdrop blur per card has to be redone whenever the sky moves behind it. */
+  .lm-panel {
+    border-radius: 22px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow);
+  }
+
+  .lm-lift {
+    transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+  }
+  .lm-lift:hover {
+    transform: translateY(-3px);
+    border-color: color-mix(in srgb, var(--gold) 55%, transparent);
+  }
+
+  /* Whole-card link: the title link's hit area stretches over its card, so the
+     card is one click target without nesting other controls inside an <a>. */
+  .lm-stretch {
+    color: inherit;
+    text-decoration: none;
+  }
+  .lm-stretch::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+  }
+  .lm-stretch:focus-visible {
+    outline: none;
+  }
+  .lm-stretch:focus-visible::after {
+    outline: 3px solid var(--focus);
+    outline-offset: -3px;
+  }
+
+  /* Skip link: off-screen until focused. */
+  .lm-skip {
+    position: absolute;
+    left: 12px;
+    top: -60px;
+    z-index: 60;
+    padding: 12px 18px;
+    border-radius: 999px;
+    font-weight: 800;
+    font-size: 14px;
+    color: var(--on-gold);
+    background: linear-gradient(180deg, var(--gold-fill-hi), var(--gold-fill));
+    text-decoration: none;
+    transition: top 0.15s ease;
+  }
+  .lm-skip:focus {
+    top: 10px;
+  }
+
+  /* Segmented control (sort order, chart range). */
+  .lm-seg-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 14px;
+    background: var(--card-2);
+    border: 1px solid var(--line-2);
+  }
+  .lm-seg {
+    border: none;
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 13.5px;
+    padding: 8px 13px;
+    min-height: 44px;
+    border-radius: 10px;
+    color: var(--ink-2);
+    background: transparent;
+    white-space: nowrap;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .lm-seg:hover {
+    color: var(--ink);
+    background: var(--card-3);
+  }
+  .lm-seg[aria-pressed="true"],
+  .lm-seg[aria-current="page"] {
+    color: var(--on-gold);
+    background: linear-gradient(180deg, var(--gold-fill-hi), var(--gold-fill));
+  }
+
+  /* Filter chips. */
+  .lm-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 13.5px;
+    padding: 8px 15px;
+    min-height: 44px;
+    border-radius: 999px;
+    color: var(--ink-2);
+    background: var(--card-2);
+    border: 1px solid var(--line-2);
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+  .lm-chip:hover {
+    color: var(--ink);
+    border-color: var(--line);
+  }
+  .lm-chip[aria-pressed="true"] {
+    color: var(--ink);
+    background: var(--card-3);
+    border-color: var(--chip-hue, var(--gold));
+  }
+  .lm-chip-count {
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Buttons. */
+  .lm-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    min-height: 46px;
+    padding: 11px 20px;
+    border-radius: 999px;
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 14.5px;
+    white-space: nowrap;
+    text-decoration: none;
+    color: var(--ink);
+    background: var(--card);
+    border: 1px solid var(--line);
+    transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+  }
+  .lm-btn:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in srgb, var(--gold) 55%, transparent);
+  }
+  .lm-btn-gold {
+    color: var(--on-gold);
+    font-weight: 800;
+    border-color: transparent;
+    background: linear-gradient(180deg, var(--gold-fill-hi), var(--gold-fill));
+    box-shadow: 0 16px 40px -14px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+  }
+  .lm-btn-sm {
+    min-height: 44px;
+    padding: 6px 14px;
+    font-size: 13px;
+  }
+
+  .lm-icon-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    position: relative;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    cursor: pointer;
+    color: var(--ink-2);
+    background: var(--card-2);
+    border: 1px solid var(--line-2);
+    transition: transform 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+  }
+  /* Compact icon buttons keep a 44px target around the smaller circle. */
+  .lm-icon-btn::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+  }
+  .lm-icon-btn[aria-current="page"] {
+    color: var(--on-gold);
+    background: linear-gradient(180deg, var(--gold-fill-hi), var(--gold-fill));
+  }
+  .lm-icon-btn:hover {
+    transform: scale(1.08);
+    color: var(--ink);
+    border-color: var(--line);
+  }
+
+  .lm-row-link {
+    transition: transform 0.2s ease, border-color 0.2s ease;
+    border: 1px solid transparent;
+  }
+  .lm-row-link:hover {
+    transform: translateX(3px);
+    border-color: var(--line);
+  }
+
+  .lm-input {
+    width: 100%;
+    height: 48px;
+    padding: 0 44px;
+    border-radius: 14px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--ink);
+    font: inherit;
+    font-size: 15px;
+    transition: border-color 0.15s ease;
+  }
+  .lm-input:focus-visible {
+    outline: none;
+    border-color: var(--focus);
+    box-shadow: 0 0 0 2px var(--focus);
+  }
+  .lm-input::-webkit-search-cancel-button {
+    display: none;
+  }
+
+  .lm-eyebrow {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+
+  .lm-skeleton {
+    border-radius: 12px;
+    background: linear-gradient(100deg, var(--card-2) 20%, var(--card-3) 50%, var(--card-2) 80%);
+    background-size: 220% 100%;
+    animation: shimmer 1.7s ease-in-out infinite;
+  }
+
+  .lm-spin {
+    animation: spin 0.9s linear infinite;
+  }
+
+  /* ---- Sky: one fixed, decorative layer behind every page ---- */
+  .lm-sky {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background:
+      radial-gradient(135% 95% at 50% 120%, var(--sky-4) 0%, transparent 52%),
+      radial-gradient(120% 80% at 82% -12%, var(--glow) 0%, transparent 46%),
+      linear-gradient(178deg, var(--sky-1) 0%, var(--sky-2) 48%, var(--sky-3) 100%);
+  }
+  /* Only the active theme's scenery exists, so nothing invisible is animated. */
+  .lm-sky-night {
+    display: none;
+  }
+  .dark .lm-sky-night {
+    display: block;
+  }
+  .dark .lm-sky-day {
+    display: none;
+  }
+  .lm-stars {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    fill: var(--star);
+  }
+  .lm-stars-twinkle {
+    animation: glimmer 5s ease-in-out infinite;
+  }
+  .lm-firefly {
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    background: radial-gradient(circle, var(--firefly) 0 9%, var(--glow) 16%, transparent 62%);
+    animation: drift 11s ease-in-out infinite;
+  }
+  .lm-cloud {
+    position: absolute;
+    background: radial-gradient(closest-side, var(--cloud) 0%, rgba(255, 255, 255, 0.42) 55%, transparent 100%);
+    animation: cloudfloat 26s ease-in-out infinite;
+  }
+
+  /* ---- Page structure ---- */
+  .lm-shell {
+    width: min(1180px, 100%);
+    margin: 0 auto;
+    padding-inline: clamp(16px, 3vw, 30px);
+  }
+  .lm-h2 {
+    margin: 0;
+    font-family: var(--font-cormorant), Georgia, serif;
+    font-weight: 700;
+    font-size: clamp(23px, 2.2vw, 27px);
+    line-height: 1.12;
+    color: var(--ink);
+  }
+  .lm-link {
+    color: var(--ink);
+    font-weight: 700;
+    text-decoration: underline;
+    text-decoration-color: var(--gold);
+    text-decoration-thickness: 2px;
+    text-underline-offset: 4px;
+  }
+  .lm-link:hover {
+    text-decoration-color: currentColor;
+  }
+  /* A standalone link with a full-height target. */
+  .lm-link-tap {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    white-space: nowrap;
+    font-size: 14px;
+  }
+
+  /* Home: headline and actions on the left, the answer on the right. On a phone
+     the answer comes straight after the headline. */
+  .lm-hero {
+    display: grid;
+    gap: 16px;
+    padding-block: 22px 14px;
+  }
+  .lm-hero h1 {
+    margin: 0;
+    font-weight: 700;
+    font-size: clamp(38px, 11vw, 60px);
+    line-height: 1;
+    letter-spacing: -0.5px;
+    color: var(--ink);
+  }
+  .lm-hero h1 span {
+    display: block;
+    padding-bottom: 0.12em;
+  }
+  .lm-hero-lede {
+    margin: 8px 0 0;
+    max-width: 40ch;
+    font-size: 15.5px;
+    line-height: 1.5;
+    color: var(--ink-2);
+    text-wrap: pretty;
+  }
+  .lm-hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 22px;
+  }
+  @media (min-width: 900px) {
+    .lm-hero {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 500px);
+      grid-template-rows: 1fr auto auto 1fr;
+      gap: 0 clamp(32px, 5vw, 72px);
+      padding-block: clamp(30px, 5vh, 56px) clamp(22px, 3.4vh, 36px);
+    }
+    .lm-hero-title {
+      grid-area: 2 / 1;
+    }
+    .lm-hero-actions {
+      grid-area: 3 / 1;
+      margin-top: 28px;
+    }
+    .lm-hero-answer {
+      grid-area: 1 / 2 / -1 / 2;
+    }
+    .lm-hero h1 {
+      font-size: clamp(60px, 6.4vw, 86px);
+    }
+    .lm-hero-lede {
+      margin-top: 18px;
+      font-size: 18.5px;
+    }
+  }
+
+  .lm-park-switch {
+    display: flex;
+    flex-wrap: nowrap;
+  }
+  .lm-park-switch .lm-seg {
+    flex: 1 1 auto;
+    padding-inline: clamp(5px, 2vw, 14px);
+    font-size: clamp(12px, 3.5vw, 14px);
+  }
+
+  .lm-spotlight {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: 344px;
+    padding: 20px clamp(18px, 2.4vw, 26px) 16px;
+    border-color: color-mix(in srgb, var(--gold) 45%, transparent);
+  }
+  /* The closed-park plan needs the usual-wait data, which arrives a moment after
+     the page: hold its space so nothing below it moves. */
+  .lm-spotlight-plan {
+    min-height: 400px;
+  }
+  .lm-plan-pending {
+    height: 760px;
+  }
+  .lm-panel-pending {
+    height: 356px;
+    border-radius: 22px;
+  }
+  @media (max-width: 899px) {
+    .lm-panel-pending + .lm-panel-pending {
+      display: none;
+    }
+  }
+  @media (min-width: 900px) {
+    .lm-spotlight-plan {
+      min-height: 342px;
+    }
+    .lm-plan-pending {
+      height: 376px;
+    }
+  }
+  .lm-stack {
+    display: grid;
+    gap: clamp(12px, 1.6vw, 18px);
+    align-items: start;
+  }
+  .lm-columns {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  }
+
+  .lm-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 58px;
+    padding: 9px 13px;
+    border-radius: 14px;
+    text-decoration: none;
+    color: var(--ink);
+    background: var(--card-2);
+  }
+
+  /* "What the numbers mean": the real label beside its plain-English meaning. */
+  .lm-legend {
+    display: grid;
+    margin: 0;
+  }
+  .lm-legend > div {
+    display: grid;
+    gap: 6px 28px;
+    padding-block: 16px;
+    border-top: 1px solid var(--line-2);
+  }
+  .lm-legend dt {
+    display: flex;
+    align-items: center;
+    min-height: 32px;
+    font-weight: 800;
+  }
+  .lm-legend dd {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.55;
+    color: var(--ink-2);
+  }
+  @media (min-width: 900px) {
+    .lm-legend-3 {
+      grid-template-columns: repeat(3, 1fr);
+      gap: 32px;
+    }
+    .lm-legend-3 > div {
+      align-content: start;
+    }
+  }
+
+  /* Long-form reading (How it works). */
+  .lm-prose p,
+  .lm-prose li {
+    max-width: 66ch;
+    font-size: 16.5px;
+    line-height: 1.65;
+    color: var(--ink-2);
+    text-wrap: pretty;
+  }
+  .lm-entry {
+    display: grid;
+    gap: 16px;
+    padding-block: clamp(26px, 4vw, 38px) clamp(12px, 2vw, 24px);
+  }
+  .lm-entry + .lm-entry {
+    border-top: 1px solid var(--line);
+  }
+  @media (min-width: 820px) {
+    .lm-entry {
+      grid-template-columns: 290px minmax(0, 1fr);
+      gap: 48px;
+    }
+  }
+  .lm-prose p {
+    margin: 0 0 14px;
+  }
+  .lm-prose strong {
+    color: var(--ink);
+  }
+  .lm-prose ul {
+    margin: 0 0 14px;
+    padding-left: 20px;
+    list-style: disc;
+  }
+  .lm-prose li {
+    margin-bottom: 6px;
   }
 }
 
@@ -202,7 +757,7 @@
   }
 
   .text-gradient {
-    background: linear-gradient(100deg, var(--gold-2), var(--gold) 55%, var(--gold-deep));
+    background: linear-gradient(100deg, var(--headline-1), var(--headline-2) 60%, var(--headline-3));
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
@@ -211,18 +766,41 @@
   @keyframes twinkle { 0%, 100% { opacity: .25; transform: scale(.7) } 50% { opacity: 1; transform: scale(1.15) } }
   @keyframes drift { 0% { transform: translate(0, 0) } 33% { transform: translate(16px, -26px) } 66% { transform: translate(-10px, -12px) } 100% { transform: translate(0, 0) } }
   @keyframes floaty { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(-9px) } }
-  @keyframes rise { from { opacity: 0; transform: translateY(18px) } to { opacity: 1; transform: translateY(0) } }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px) } to { opacity: 1; transform: translateY(0) } }
   @keyframes grow { from { opacity: .4; transform: scaleY(0) } to { opacity: 1; transform: scaleY(1) } }
   @keyframes draw { to { stroke-dashoffset: 0 } }
   @keyframes pulse-soft { 0%, 100% { opacity: 1; transform: scale(1) } 50% { opacity: .35; transform: scale(.78) } }
+  @keyframes shimmer { 0% { background-position: 120% 0 } 100% { background-position: -120% 0 } }
+  @keyframes spin { to { transform: rotate(360deg) } }
+  @keyframes glimmer { 0%, 100% { opacity: .45 } 50% { opacity: 1 } }
   @keyframes cloudfloat { 0%, 100% { transform: translateX(0) } 50% { transform: translateX(34px) } }
 
   .anim-pulse { animation: pulse-soft 2.2s ease-in-out infinite; }
-  .anim-rise { animation: rise .6s ease both; }
+  .anim-rise { animation: rise .35s ease both; }
+}
+
+/* On a phone the wordmark already links home, so the duplicate nav item goes;
+   How it works stays in the footer until there is room for it. */
+@media (max-width: 460px) {
+  .lm-nav-home {
+    display: none !important;
+  }
+}
+@media (max-width: 720px) {
+  .lm-nav-how {
+    display: none !important;
+  }
+}
+@media (max-width: 360px) {
+  .lm-brand-mark {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::before,
+  *::after {
     animation: none !important;
     transition: none !important;
   }

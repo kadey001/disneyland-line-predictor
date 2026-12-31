@@ -35,3 +35,60 @@ model RideDataHistory {
   @@index([lastUpdated])
   @@map("ride_data_history")
 }
+
+// Raw measured journeys from the mobile app (design doc §8). Minimal — no
+// coordinates stored (data minimization), short retention. Written by the Go
+// collector service via /observations; not read by the Prisma client yet.
+model QueueObservation {
+  id              BigInt   @id @default(autoincrement())
+  rideId          String   @map("ride_id")
+  parkId          String   @map("park_id")
+  queueEnteredAt  DateTime @map("queue_entered_at")
+  boardedAt       DateTime @map("boarded_at")
+  measuredSeconds Int      @map("measured_seconds")
+  confidence      Float
+  entryMethod     String   @map("entry_method") // STANDBY | LIGHTNING_LANE | SINGLE_RIDER
+  deviceHash      String   @map("device_hash")
+  appVersion      String?  @map("app_version")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@index([rideId, boardedAt])
+  // Serves the per-device rate-limit lookups on ingest (design doc §7.3).
+  @@index([deviceHash, createdAt])
+  @@map("queue_observation")
+}
+
+// Aggregated measured-wait rollup — what the API/UI reads (design doc §8).
+model MeasuredWaitRollup {
+  rideId         String   @map("ride_id")
+  bucketStart    DateTime @map("bucket_start")
+  sampleCount    Int      @map("sample_count")
+  waitP50        Int      @map("wait_p50")
+  waitP25        Int      @map("wait_p25")
+  waitP75        Int      @map("wait_p75")
+  meanConfidence Float    @map("mean_confidence")
+  computedAt     DateTime @default(now()) @map("computed_at")
+
+  @@id([rideId, bucketStart])
+  @@index([rideId])
+  @@map("measured_wait_rollup")
+}
+
+// Served model output — precomputed predictions (design doc §8). Offline batch
+// writes; the API serves static reads. No live inference.
+model RidePrediction {
+  rideId        String   @map("ride_id")
+  targetTime    DateTime @map("target_time")
+  horizonMin    Int      @map("horizon_min")
+  predictedWait Int      @map("predicted_wait")
+  lowerWait     Int      @map("lower_wait")
+  upperWait     Int      @map("upper_wait")
+  inflatedFlag  Boolean  @map("inflated_flag")
+  dropSoonScore Float    @map("drop_soon_score")
+  modelVersion  String   @map("model_version")
+  computedAt    DateTime @default(now()) @map("computed_at")
+
+  @@id([rideId, targetTime, horizonMin])
+  @@index([rideId])
+  @@map("ride_prediction")
+}

@@ -1,45 +1,35 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 /**
- * CORS handling for the public /api/* routes.
+ * CORS for the public /api/* routes: an env-driven allowlist, so the endpoints
+ * can't be used as an open cross-origin proxy. The app calls these routes
+ * same-origin and never needs CORS; this only governs other sites' browsers.
  *
- * Replaces the previous wildcard (`Access-Control-Allow-Origin: *`) in
- * vercel.json with an env-driven allowlist so the endpoints can't be used as an
- * open cross-origin proxy. The app itself calls these routes same-origin, so
- * normal usage never needs CORS — this only governs third-party browsers.
- *
- * Set ALLOWED_ORIGINS to a comma-separated list of origins in production, e.g.
- *   ALLOWED_ORIGINS="https://disneyland-line-predictor.vercel.app"
+ * ALLOWED_ORIGINS is a comma-separated list of origins. Unset, no other origin
+ * is allowed in production, and http://localhost:3000 is in development.
  */
-const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? 'http://localhost:3000')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-
-function buildCorsHeaders(origin: string | null): Headers {
-    const headers = new Headers({
-        'Access-Control-Allow-Methods': 'GET, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-        // Caches must key on Origin since the allowed value varies per request.
-        Vary: 'Origin',
-    });
-    if (origin && allowedOrigins.includes(origin)) {
-        headers.set('Access-Control-Allow-Origin', origin);
-    }
-    return headers;
+function allowedOrigins(): string[] {
+    const fallback = process.env.NODE_ENV === 'production' ? '' : 'http://localhost:3000';
+    return (process.env.ALLOWED_ORIGINS ?? fallback)
+        .split(',')
+        .map((origin) => origin.trim().replace(/\/$/, ''))
+        .filter(Boolean);
 }
 
 export function middleware(request: NextRequest) {
+    // Answer CORS preflight here; everything else continues to the route.
+    const response = request.method === 'OPTIONS'
+        ? new NextResponse(null, { status: 204 })
+        : NextResponse.next();
+
+    // Caches must key on Origin since the allowed value varies per request.
+    response.headers.append('Vary', 'Origin');
     const origin = request.headers.get('origin');
-    const corsHeaders = buildCorsHeaders(origin);
-
-    // Short-circuit CORS preflight requests.
-    if (request.method === 'OPTIONS') {
-        return new NextResponse(null, { status: 204, headers: corsHeaders });
+    if (origin && allowedOrigins().includes(origin)) {
+        response.headers.set('Access-Control-Allow-Origin', origin);
+        response.headers.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
+        response.headers.set('Access-Control-Allow-Headers', 'Content-Type');
     }
-
-    const response = NextResponse.next();
-    corsHeaders.forEach((value, key) => response.headers.set(key, value));
     return response;
 }
 

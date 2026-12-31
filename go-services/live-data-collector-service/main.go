@@ -40,6 +40,8 @@ func main() {
 	// Register HTTP handlers
 	http.HandleFunc("/health", healthHandler)
 	http.HandleFunc("/collect", collectHandler)
+	http.HandleFunc("/observations", observationsHandler)
+	http.HandleFunc("/rollup", rollupHandler)
 	http.HandleFunc("/", rootHandler)
 
 	// Create HTTP server
@@ -68,5 +70,6 @@ func main() {
 	if err := server.ListenAndServe(); err != http.ErrServerClosed {
 		logger.Fatal(err)
 	}
+	closePool()
 	logger.Infof("Server stopped properly")
 }

@@ -1,139 +1,272 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import type { RideVM } from "@/lib/ride-list";
-import { PARKS } from "@/lib/parks";
+import "@/styles/browse.css";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from "react";
+import { buildRideList, feedFreshness, summarize } from "@/lib/ride-list";
+import {
+    SORT_OPTIONS,
+    effectiveSort,
+    headingOf,
+    isParkClosed,
+    matchesQuery,
+    sortRides,
+    usualNow,
+    usualOpening,
+    type Heading,
+    type UsualOpening,
+} from "@/lib/browse";
+import { pacificDayPart } from "@/lib/pacific-time";
+import { patternForecast, rideAdvice, typicalAt, usualVerdict, type RideAdvice, type UsualVerdict } from "@/lib/typical";
+import type { WaitTimesResponse } from "@/lib/types";
+import { useLocalValue } from "@/lib/local-store";
+import { useBrowseFilters } from "@/hooks/use-browse-filters";
 import { useFavorites } from "@/hooks/use-favorites";
-import RideCard from "@/components/ride-card";
+import { useNow } from "@/hooks/use-now";
+import { useTypicalProfiles } from "@/hooks/use-typical";
+import { useWaitTimesData } from "@/hooks/use-wait-times-data";
+import BrowseControls, { type BrowseView } from "@/components/browse-controls";
+import RideCard, { RideCardSkeleton } from "@/components/ride-card";
+import { LiveStatus, Notice } from "@/components/bits";
 
-type SortKey = "short" | "long" | "park" | "az";
+const HEADINGS = {
+    morning: "This Morning at the Park",
+    afternoon: "This Afternoon at the Park",
+    evening: "This Evening at the Park",
+    night: "Tonight at the Park",
+} as const;
 
-const SORTS: { key: SortKey; label: string }[] = [
-    { key: "short", label: "Shortest" },
-    { key: "long", label: "Longest" },
-    { key: "park", label: "By park" },
-    { key: "az", label: "A–Z" },
-];
+/** Must match the breakpoint in browse.css where "auto" turns into cards. */
+const CARDS_QUERY = "(min-width: 700px)";
 
-const GOLD_GRADIENT = "linear-gradient(180deg,var(--gold-2),var(--gold))";
-
-// Open rides sort ahead of closed ones regardless of the chosen order.
-const rank = (r: RideVM) => (r.isOpen ? 0 : 1);
-
-interface WaitTimesGridProps {
-    rides: RideVM[];
+function subscribeToWidth(notify: () => void) {
+    const query = window.matchMedia(CARDS_QUERY);
+    query.addEventListener("change", notify);
+    return () => query.removeEventListener("change", notify);
 }
 
-export default function WaitTimesGrid({ rides }: WaitTimesGridProps) {
-    const { isFav, toggleFav } = useFavorites();
-    const [q, setQ] = useState("");
-    const [sort, setSort] = useState<SortKey>("short");
-    const [park, setPark] = useState<string>("all");
+/** Keeps --br-header equal to the sticky site header's height, so the control bar parks right under it. */
+function useHeaderOffset(target: RefObject<HTMLElement | null>) {
+    useEffect(() => {
+        const header = document.querySelector<HTMLElement>("header");
+        if (!header) return;
+        const observer = new ResizeObserver(() => {
+            const pinned = ["sticky", "fixed"].includes(getComputedStyle(header).position);
+            target.current?.style.setProperty("--br-header", `${pinned ? header.offsetHeight : 0}px`);
+        });
+        observer.observe(header);
+        return () => observer.disconnect();
+    }, [target]);
+}
 
-    const parkCounts = useMemo(() => {
-        const counts: Record<string, number> = {};
-        for (const r of rides) counts[r.parkName] = (counts[r.parkName] ?? 0) + 1;
-        return counts;
-    }, [rides]);
+/** What the list knows about each ride beyond its live reading, keyed by ride id. */
+interface RideContext {
+    verdicts: Map<string, UsualVerdict>;
+    outlooks: Map<string, RideAdvice>;
+    headings: Map<string, Heading>;
+    openings: Map<string, UsualOpening>;
+    usualWaits: Map<string, number>;
+}
 
-    const filtered = useMemo(() => {
-        let list = rides.slice();
-        if (park !== "all") list = list.filter((r) => r.parkName === park);
-        const query = q.trim().toLowerCase();
-        if (query) list = list.filter((r) => r.name.toLowerCase().includes(query) || r.parkLabel.toLowerCase().includes(query));
+interface WaitTimesGridProps {
+    initialData: WaitTimesResponse | null;
+}
 
-        const waitAsc = (r: RideVM) => (r.waitTime == null ? Number.POSITIVE_INFINITY : r.waitTime);
-        const waitDesc = (r: RideVM) => (r.waitTime == null ? -1 : r.waitTime);
-        if (sort === "short") list.sort((a, b) => rank(a) - rank(b) || waitAsc(a) - waitAsc(b));
-        else if (sort === "long") list.sort((a, b) => rank(a) - rank(b) || waitDesc(b) - waitDesc(a));
-        else if (sort === "park") list.sort((a, b) => a.parkLabel.localeCompare(b.parkLabel) || a.name.localeCompare(b.name));
-        else list.sort((a, b) => a.name.localeCompare(b.name));
-        return list;
-    }, [rides, park, q, sort]);
+export default function WaitTimesGrid({ initialData }: WaitTimesGridProps) {
+    const { data, error, isLoading, isRefreshing, refresh } = useWaitTimesData({ initialData });
+    const now = useNow();
+    const profiles = useTypicalProfiles();
+    // The profiles object is filled in place, so its identity can't signal new arrivals.
+    const profileCount = Object.keys(profiles).length;
+    const { favs, isFav, toggleFav } = useFavorites();
+    const filters = useBrowseFilters();
+    const { search, park, savedOnly, openOnly, clearFilters, setSavedOnly } = filters;
 
-    const segStyle = (active: boolean): React.CSSProperties => ({
-        border: "none",
-        cursor: "pointer",
-        fontWeight: 700,
-        fontSize: 13.5,
-        padding: "9px 13px",
-        minHeight: 40,
-        borderRadius: 10,
-        color: active ? "#1a1330" : "var(--ink-2)",
-        background: active ? GOLD_GRADIENT : "transparent",
-    });
+    const [view, setView] = useLocalValue<BrowseView>("lineMagic.view", "auto");
+    const isWide = useSyncExternalStore<boolean | null>(subscribeToWidth, () => window.matchMedia(CARDS_QUERY).matches, () => null);
+    const shownView = view !== "auto" ? view : isWide === null ? null : isWide ? "cards" : "list";
+
+    const sectionRef = useRef<HTMLElement>(null);
+    const listRef = useRef<HTMLDivElement>(null);
+    useHeaderOffset(sectionRef);
+
+    const rides = useMemo(() => buildRideList(data, now), [data, now]);
+    const summary = useMemo(() => summarize(rides), [rides]);
+    const freshness = useMemo(() => feedFreshness(rides, now), [rides, now]);
+    const resting = isParkClosed(rides, freshness.feedDelayed);
+
+    const context = useMemo(() => {
+        const ctx: RideContext = { verdicts: new Map(), outlooks: new Map(), headings: new Map(), openings: new Map(), usualWaits: new Map() };
+        if (!now || profileCount === 0) return ctx;
+        for (const r of rides) {
+            const profile = profiles[r.id];
+            if (r.isOpen) {
+                const verdict = usualVerdict(r.waitTime, typicalAt(profile, now));
+                if (verdict) ctx.verdicts.set(r.id, verdict);
+                const points = patternForecast(profile, now, r.waitTime, { recent: r.history });
+                const advice = rideAdvice(points, r.waitTime);
+                if (advice) ctx.outlooks.set(r.id, advice);
+                const heading = headingOf(points, r.waitTime);
+                if (heading) ctx.headings.set(r.id, heading);
+            } else {
+                const opening = usualOpening(profile, now);
+                if (opening) ctx.openings.set(r.id, opening);
+                const usual = usualNow(profile, now);
+                if (usual !== null) ctx.usualWaits.set(r.id, usual);
+            }
+        }
+        return ctx;
+    }, [rides, profiles, profileCount, now]);
+
+    const sort = effectiveSort(filters.sort, resting);
+    const sorted = useMemo(() => sortRides(rides, sort, { ...context, resting }), [rides, sort, context, resting]);
+    const filtered = useMemo(
+        () => sorted.filter((r) =>
+            (!park || r.parkName === park.name)
+            && (!savedOnly || favs[r.id])
+            && (!openOnly || r.isOpen)
+            && matchesQuery(r, search)),
+        [sorted, park, savedOnly, openOnly, favs, search],
+    );
+    const openCount = useMemo(() => rides.filter((r) => r.isOpen).length, [rides]);
+    const savedCount = useMemo(() => rides.filter((r) => favs[r.id]).length, [rides, favs]);
+
+    // Reordering from deep in the list should show the new top of it, not
+    // whatever landed under the thumb. The URL change commits in a transition, so
+    // wait for the list itself to change.
+    const jumpToTop = useRef(false);
+    const requestTop = useCallback(() => { jumpToTop.current = true; }, []);
+    useEffect(() => {
+        if (!jumpToTop.current) return;
+        jumpToTop.current = false;
+        const list = listRef.current;
+        const bar = sectionRef.current?.querySelector(".br-tools");
+        if (!list || !bar) return;
+        const hidden = bar.getBoundingClientRect().bottom - list.getBoundingClientRect().top;
+        if (hidden > 0) window.scrollBy({ top: -hidden, behavior: "instant" });
+    }, [sort, park, savedOnly, openOnly, view]);
+
+    const heading = HEADINGS[pacificDayPart(now ?? new Date())];
+
+    if (!data) {
+        return (
+            <section className="br" ref={sectionRef} aria-busy={isLoading}>
+                <div className="br-head">
+                    <h1 className="font-serif br-title" suppressHydrationWarning>{heading}</h1>
+                </div>
+                {error && !isLoading ? (
+                    <Notice
+                        title="Wait times are unavailable"
+                        action={
+                            <button type="button" className="lm-btn lm-btn-gold" onClick={() => refresh()} disabled={isRefreshing}>
+                                {isRefreshing ? "Trying…" : "Try again"}
+                            </button>
+                        }
+                    >
+                        {error} This page keeps trying every minute.
+                    </Notice>
+                ) : (
+                    <div className="br-grid" data-view={view}>
+                        {Array.from({ length: 12 }, (_, i) => <RideCardSkeleton key={i} />)}
+                    </div>
+                )}
+            </section>
+        );
+    }
+
+    const query = search.trim();
+    const narrowedTo = [savedOnly && "you saved", openOnly && "open now", park && `in ${park.label}`].filter(Boolean).join(", ");
+    const count = `${filtered.length} of ${rides.length} rides`;
+    const announce = SORT_OPTIONS.find((o) => o.key === sort)?.announce;
+
+    let subline: string;
+    if (summary.openCount > 0) {
+        subline = `${openCount} of ${summary.total} rides open · average wait ${summary.avgWait} min`;
+    } else if (freshness.feedDelayed) {
+        subline = "Waiting on fresh numbers from the park.";
+    } else if (resting) {
+        subline = context.openings.size > 0
+            ? "Closed for now. These are the waits each ride usually posts when it opens."
+            : "Closed for now. Open any ride to see how its day usually goes.";
+    } else {
+        subline = "No ride is posting a wait right now.";
+    }
+
+    let hint: string | null = null;
+    if (sort === "usual" || sort === "soon") {
+        if (context.verdicts.size === 0 && summary.openCount > 0) hint = "Working out what’s usual for this hour from the last four weeks…";
+        else if (sort === "usual") hint = "Shortest compared with what each ride usually posts at this hour.";
+        else hint = "Ordered by the forecast for an hour from now. The lines at the top are the ones to beat.";
+    }
 
     return (
-        <section style={{ width: "min(1180px,100%)", margin: "0 auto", padding: "clamp(22px,3.4vh,38px) clamp(16px,3vw,30px) clamp(60px,8vh,90px)" }}>
-            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", justifyContent: "space-between", gap: 14, marginBottom: "clamp(18px,2.4vh,24px)" }}>
-                <div>
-                    <h2 className="font-serif" style={{ fontWeight: 700, fontSize: "clamp(30px,4.6vw,46px)", lineHeight: 1.02, margin: 0, letterSpacing: "-0.3px" }}>Tonight at the Park</h2>
-                    <p style={{ margin: "7px 0 0", color: "var(--ink-2)", fontSize: 15 }}>{filtered.length} attractions · tap any ride for full trends</p>
+        <section className="br" ref={sectionRef}>
+            <div className="br-head">
+                <div style={{ minWidth: 0 }}>
+                    <h1 className="font-serif br-title" suppressHydrationWarning>{heading}</h1>
+                    <p className="br-sub">{subline}</p>
                 </div>
+                <LiveStatus latest={freshness.latest} now={now} feedDelayed={freshness.feedDelayed} resting={freshness.resting} error={error} isRefreshing={isRefreshing} onRefresh={refresh} />
             </div>
 
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", marginBottom: 14 }}>
-                <div style={{ position: "relative", flex: 1, minWidth: 210 }}>
-                    <span style={{ position: "absolute", left: 15, top: "50%", transform: "translateY(-50%)", display: "flex", color: "var(--ink-3)" }}>
-                        <svg viewBox="0 0 24 24" width="18" height="18" style={{ stroke: "currentColor", fill: "none", strokeWidth: 2, strokeLinecap: "round" }}>
-                            <circle cx="11" cy="11" r="7" />
-                            <line x1="21" y1="21" x2="16.5" y2="16.5" />
-                        </svg>
-                    </span>
-                    <input
-                        value={q}
-                        onChange={(e) => setQ(e.target.value)}
-                        placeholder="Search attractions or parks…"
-                        aria-label="Search attractions or parks"
-                        style={{ width: "100%", height: 48, padding: "0 16px 0 44px", borderRadius: 14, border: "1px solid var(--line)", background: "var(--card)", color: "var(--ink)", fontSize: 15, outline: "none", backdropFilter: "blur(10px)" }}
-                    />
-                </div>
-                <div style={{ display: "flex", gap: 4, background: "var(--card-2)", border: "1px solid var(--line-2)", borderRadius: 14, padding: 4, flexWrap: "wrap" }}>
-                    {SORTS.map((s) => (
-                        <button key={s.key} type="button" onClick={() => setSort(s.key)} style={segStyle(sort === s.key)}>{s.label}</button>
-                    ))}
-                </div>
-            </div>
+            <BrowseControls
+                filters={filters}
+                sort={sort}
+                resting={resting}
+                shownView={shownView}
+                onViewChange={setView}
+                savedCount={savedCount}
+                openCount={openCount}
+                onChange={requestTop}
+            />
 
-            <div data-hbar="1" style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 6, marginBottom: "clamp(16px,2.2vh,22px)", WebkitOverflowScrolling: "touch" }}>
-                <button
-                    type="button"
-                    onClick={() => setPark("all")}
-                    style={{ display: "inline-flex", alignItems: "center", gap: 8, whiteSpace: "nowrap", cursor: "pointer", fontWeight: 700, fontSize: 13.5, padding: "9px 15px", minHeight: 40, borderRadius: 999, color: park === "all" ? "#1a1330" : "var(--ink-2)", background: park === "all" ? GOLD_GRADIENT : "var(--card-2)", border: `1px solid ${park === "all" ? "transparent" : "var(--line-2)"}` }}
-                >
-                    <span style={{ width: 9, height: 9, borderRadius: "50%", background: "var(--gold)", flex: "none" }} />
-                    All Parks
-                    <span style={{ fontSize: 12, opacity: 0.7 }}>{rides.length}</span>
-                </button>
-                {PARKS.map((p) => {
-                    const active = park === p.name;
-                    return (
-                        <button
-                            key={p.name}
-                            type="button"
-                            onClick={() => setPark(p.name)}
-                            style={{ display: "inline-flex", alignItems: "center", gap: 8, whiteSpace: "nowrap", cursor: "pointer", fontWeight: 700, fontSize: 13.5, padding: "9px 15px", minHeight: 40, borderRadius: 999, color: active ? "var(--ink)" : "var(--ink-2)", background: active ? "var(--card-3)" : "var(--card-2)", border: `1px solid ${active ? p.hue : "var(--line-2)"}` }}
-                        >
-                            <span style={{ width: 9, height: 9, borderRadius: "50%", background: p.hue, flex: "none" }} />
-                            {p.label}
-                            <span style={{ fontSize: 12, opacity: 0.7 }}>{parkCounts[p.name] ?? 0}</span>
-                        </button>
-                    );
-                })}
-            </div>
+            <p className="sr-only" role="status">{`${count}, ${announce}`}</p>
 
-            {filtered.length > 0 ? (
-                <div style={{ display: "grid", gap: "clamp(12px,1.6vw,17px)", gridTemplateColumns: "repeat(auto-fill,minmax(min(100%,272px),1fr))" }}>
-                    {filtered.map((ride) => (
-                        <RideCard key={ride.id} ride={ride} isFav={isFav(ride.id)} onToggleFav={toggleFav} />
-                    ))}
+            <div ref={listRef}>
+                <div className="br-hints">
+                    {hint && <p>{hint}</p>}
+                    {(savedOnly || openOnly || query) && filtered.length > 0 && (
+                        <span>
+                            {count}
+                            <button type="button" className="br-link" onClick={clearFilters}>Show all</button>
+                        </span>
+                    )}
                 </div>
-            ) : (
-                <div style={{ textAlign: "center", padding: "60px 20px", color: "var(--ink-3)" }}>
-                    <div className="font-serif" style={{ fontSize: 26, color: "var(--ink-2)", marginBottom: 6 }}>No attractions found</div>
-                    <p style={{ margin: 0, fontSize: 15 }}>Try a different search or park.</p>
-                </div>
-            )}
+
+                {filtered.length > 0 ? (
+                    <ul className="br-grid" data-view={view} role="list">
+                        {filtered.map((ride) => (
+                            <li key={ride.id}>
+                                <RideCard
+                                    ride={ride}
+                                    isFav={isFav(ride.id)}
+                                    onToggleFav={toggleFav}
+                                    showPark={!park}
+                                    verdict={context.verdicts.get(ride.id) ?? null}
+                                    outlook={context.outlooks.get(ride.id) ?? null}
+                                    heading={sort === "soon" ? context.headings.get(ride.id) ?? null : null}
+                                    usualWait={context.usualWaits.get(ride.id) ?? null}
+                                    opening={context.openings.get(ride.id) ?? null}
+                                    resting={resting}
+                                />
+                            </li>
+                        ))}
+                    </ul>
+                ) : savedOnly && savedCount === 0 ? (
+                    <Notice
+                        title="No saved rides yet"
+                        action={<button type="button" className="lm-btn" onClick={() => setSavedOnly(false)}>Browse all rides</button>}
+                    >
+                        Tap the heart on any ride to keep it here, so your must-dos are one tap away.
+                    </Notice>
+                ) : (
+                    <Notice
+                        title={query ? `No rides match “${query}”` : "No rides match"}
+                        action={<button type="button" className="lm-btn" onClick={clearFilters}>Show all rides</button>}
+                    >
+                        {narrowedTo ? `Only looking at rides ${narrowedTo}.` : "Check the spelling, or try part of the name."}
+                    </Notice>
+                )}
+            </div>
         </section>
     );
 }

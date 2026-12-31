@@ -25,6 +25,10 @@ func newRideDataHistoryRepositoryForTest(pool *pgxpool.Pool) *RideDataHistoryRep
 func setupTestDatabase(t *testing.T) (*pgxpool.Pool, func()) {
 	ctx := context.Background()
 
+	// Skip (rather than panic inside testcontainers) when no Docker daemon is
+	// reachable, so `go test ./...` passes on machines without Docker.
+	testcontainers.SkipIfProviderIsNotHealthy(t)
+
 	// Start PostgreSQL container
 	container, err := postgres.Run(ctx,
 		"postgres:15-alpine",

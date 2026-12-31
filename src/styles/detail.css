@@ -1,0 +1,340 @@
+/*
+ * Ride detail page (/wait-times/[rideId]). Everything is scoped under .ld or
+ * prefixed ld-; the palette comes from globals.css.
+ */
+
+.ld {
+  width: min(1180px, 100%);
+  margin: 0 auto;
+  padding: clamp(10px, 2vh, 22px) clamp(16px, 3vw, 30px) clamp(60px, 8vh, 90px);
+  --ld-line: var(--gold);
+  --ld-chart-h: clamp(236px, 30vw, 340px);
+}
+
+/* Gold deep enough to read as a chart line on the day theme's near-white panels. */
+:root:not(.dark) .ld {
+  --ld-line: #a36d12;
+}
+
+.ld-stroke {
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+.ld-nowrap { white-space: nowrap; }
+
+/* --- Header ------------------------------------------------------------- */
+
+.ld-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 46px;
+  margin-bottom: 14px;
+}
+.ld-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 8px 0 0;
+  border-radius: 8px;
+  color: var(--ink-2);
+  font-weight: 700;
+  font-size: 14.5px;
+  text-decoration: none;
+}
+.ld-back:hover { color: var(--ink); }
+.ld-actions { display: flex; gap: 8px; }
+.ld .ld-action { min-height: 44px; padding: 8px 16px; }
+.ld .ld-action-icon { width: 44px; padding: 0; }
+/* As wide as "Saved", so toggling it moves nothing. */
+.ld-save-label { min-width: 42px; text-align: left; }
+.ld-share { position: relative; display: inline-flex; }
+.ld-toast {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 5;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: var(--popover);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.ld-toast:empty { visibility: hidden; }
+
+.ld-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 28px; margin-bottom: 10px; }
+.ld-name {
+  margin: 0;
+  font-weight: 700;
+  font-size: clamp(32px, 5.4vw, 54px);
+  line-height: 1;
+  letter-spacing: -0.4px;
+}
+.ld-live { display: flex; align-items: center; margin: 6px 0 14px; min-height: 36px; }
+
+/* --- Panels ------------------------------------------------------------- */
+
+.ld-panel {
+  padding: clamp(16px, 2vw, 24px);
+  margin-bottom: clamp(12px, 1.8vh, 18px);
+}
+.ld-panel p { margin: 0; line-height: 1.5; color: var(--ink-2); font-size: 15px; }
+.ld-title {
+  margin: 0 0 4px;
+  font-family: var(--font-cormorant), Georgia, serif;
+  font-weight: 700;
+  font-size: 25px;
+  line-height: 1.15;
+  color: var(--ink);
+}
+.ld-title-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 8px; }
+.ld-panel .ld-sub { margin-bottom: 12px; font-size: 14.5px; }
+.ld-panel .ld-note { margin-top: 12px; font-size: 13px; color: var(--ink-3); }
+.ld-panel .ld-empty { padding: 26px 0; text-align: center; }
+.ld-link {
+  min-height: 44px;
+  padding: 0 4px;
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ld-headline {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  margin: 0 0 5px;
+  font-family: var(--font-cormorant), Georgia, serif;
+  font-weight: 700;
+  font-size: clamp(27px, 3vw, 32px);
+  line-height: 1.08;
+  color: var(--ink);
+}
+
+/* --- Decision panel ----------------------------------------------------- */
+
+.ld-decision {
+  display: grid;
+  gap: 18px 0;
+  background: linear-gradient(165deg, var(--card-3), var(--card-2));
+}
+.ld-now-block { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 20px; align-items: start; align-content: start; }
+.ld-now-block > .lm-eyebrow { grid-column: 1 / -1; margin-bottom: 6px; }
+.ld-panel .ld-wait { display: flex; align-items: baseline; gap: 5px; line-height: 1; }
+.ld-wait-num { font-weight: 800; font-size: clamp(60px, 8vw, 84px); line-height: 0.95; font-variant-numeric: tabular-nums; }
+.ld-wait-unit { font-size: 17px; font-weight: 600; color: var(--ink-3); }
+.ld-verdict { min-height: 87px; }
+.ld-verdict b { font-size: 16px; }
+.ld-verdict > p:first-child { display: flex; align-items: center; gap: 6px; }
+.ld-panel .ld-trend { grid-column: 1 / -1; margin-top: 8px; }
+.ld-trend b { color: var(--ink); }
+
+.ld-meter { position: relative; height: 34px; margin-top: 8px; max-width: 280px; }
+.ld-meter::before { content: ""; position: absolute; left: 0; right: 0; top: 5px; height: 6px; border-radius: 3px; background: var(--line); }
+.ld-meter-band { position: absolute; top: 5px; height: 6px; border-radius: 3px; background: var(--ink-3); }
+.ld-meter-dot { position: absolute; top: 0; width: 16px; height: 16px; margin-left: -8px; border-radius: 50%; border: 3px solid var(--popover); }
+.ld-meter-label { position: absolute; top: 17px; transform: translateX(-50%); font-size: 12px; color: var(--ink-3); }
+
+.ld-advice { padding-top: 16px; border-top: 1px solid var(--line-2); min-height: 312px; }
+.ld-hours-title { margin: 16px 0 8px; }
+.ld-hours {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 128px);
+  width: fit-content;
+  max-width: 100%;
+  margin: 0;
+  padding: 10px 0;
+  list-style: none;
+  border-radius: 14px;
+  background: var(--card-2);
+  border: 1px solid var(--line-2);
+}
+.ld-hours li { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0 2px; }
+.ld-hours li + li { border-left: 1px solid var(--line-2); }
+.ld-hours-time { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.ld-hours-wait { font-size: 23px; font-weight: 800; line-height: 1.15; color: var(--ink); font-variant-numeric: tabular-nums; }
+.ld-hours-range { font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+@media (min-width: 760px) {
+  .ld-decision { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); }
+  .ld-now-block { padding-right: clamp(20px, 3vw, 40px); }
+  .ld-advice { padding: 0 0 0 clamp(20px, 3vw, 40px); border-top: none; border-left: 1px solid var(--line-2); min-height: 250px; }
+}
+
+/* --- Offline ------------------------------------------------------------ */
+
+.ld-offline { display: flex; gap: 16px; align-items: flex-start; }
+.ld-offline-icon { display: flex; align-items: center; justify-content: center; flex: none; width: 46px; height: 46px; border-radius: 14px; }
+.ld-offline-body { flex: 1; min-width: 0; }
+.ld-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin: 16px 0 0; }
+@media (max-width: 559px) {
+  .ld-facts > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .ld-offline-icon { display: none; }
+  /* The sentence grows once the clock is known; keep its lines reserved. */
+  .ld-offline p { min-height: 3em; }
+  .ld-offline p[data-kind="down"] { min-height: 4.5em; }
+}
+@media (min-width: 560px) {
+  .ld-facts { display: flex; flex-wrap: wrap; gap: 12px 40px; }
+}
+.ld-facts dt, .ld-stats dt { font-size: 13px; color: var(--ink-3); font-weight: 600; }
+.ld-facts dd { margin: 1px 0 0; font-size: 16.5px; font-weight: 800; color: var(--ink); }
+
+/* --- Nearby rides ------------------------------------------------------- */
+
+.ld-nearby { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.ld-nearby a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 52px;
+  height: 100%;
+  padding: 8px 16px;
+  border-radius: 14px;
+  background: var(--card-2);
+  border: 1px solid var(--line-2);
+  color: var(--ink);
+  text-decoration: none;
+  transition: border-color 0.2s ease;
+}
+.ld-nearby a:hover { border-color: var(--gold); }
+.ld-nearby-name { font-weight: 700; font-size: 15px; min-width: 0; }
+.ld-nearby-wait { flex: none; font-size: 14px; color: var(--ink-2); }
+.ld-nearby-wait b { font-size: 21px; font-variant-numeric: tabular-nums; }
+.ld-more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 4px;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--ink-2);
+  text-underline-offset: 3px;
+}
+@media (min-width: 760px) {
+  .ld-nearby { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* Same height as its placeholder, so the usual curve arriving moves nothing below. */
+.ld-outlook { min-height: calc(var(--ld-chart-h) + 408px); }
+@media (min-width: 760px) {
+  .ld-outlook { min-height: calc(var(--ld-chart-h) + 278px); }
+}
+
+/* --- Charts ------------------------------------------------------------- */
+
+.ld-chart {
+  position: relative;
+  height: var(--ld-chart-h);
+  touch-action: pan-y;
+  cursor: crosshair;
+  border-radius: 10px;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.ld-chart svg { display: block; overflow: visible; }
+.ld-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0 12px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.ld-legend > span { display: inline-flex; align-items: center; gap: 7px; }
+
+.ld-grid { stroke: var(--grid); }
+.ld-axis { stroke: var(--line); }
+.ld-tick { fill: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ld-posted { fill: none; stroke: var(--ld-line); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.ld-posted-area { fill: var(--ld-line); fill-opacity: 0.12; }
+.ld-usual { fill: none; stroke: var(--ink-3); stroke-width: 1.5; stroke-dasharray: 1.5 4.5; stroke-linecap: round; }
+.ld-usual-band { fill: var(--ink-3); fill-opacity: 0.17; }
+.ld-forecast { fill: none; stroke: var(--ld-line); stroke-width: 2.5; stroke-dasharray: 6 6; stroke-linecap: round; }
+.ld-forecast-band { fill: var(--ld-line); fill-opacity: 0.24; }
+.ld-hatch { stroke: var(--busy); stroke-width: 2; stroke-opacity: 0.38; }
+.ld-down-label { fill: var(--ink-2); font-size: 12px; font-weight: 700; }
+.ld-now { stroke: var(--ink-2); stroke-opacity: 0.7; stroke-dasharray: 3 4; }
+.ld-now-label { fill: var(--ink); font-size: 12px; font-weight: 700; }
+.ld-cursor { stroke: var(--ink-2); }
+.ld-mark { fill: var(--ld-line); stroke: var(--popover); stroke-width: 2; }
+
+.ld-tip {
+  position: absolute;
+  top: 22px;
+  z-index: 2;
+  pointer-events: none;
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: var(--popover);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.ld-tip:empty { visibility: hidden; }
+.ld-tip-time { font-weight: 700; color: var(--ink-2); }
+.ld-tip-row { display: flex; justify-content: space-between; gap: 14px; font-variant-numeric: tabular-nums; }
+.ld-tip-row > span:first-child { color: var(--ink-3); }
+
+.ld-table summary {
+  width: fit-content;
+  padding: 12px 0;
+  cursor: pointer;
+  font-size: 13.5px;
+  line-height: 20px;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+.ld-table-scroll { max-height: 320px; overflow: auto; }
+.ld-table table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.ld-table th, .ld-table td { padding: 7px 8px 7px 0; text-align: left; border-bottom: 1px solid var(--line-2); color: var(--ink); font-weight: 600; }
+.ld-table thead th { color: var(--ink-3); }
+.ld-table tbody th { white-space: nowrap; color: var(--ink-2); }
+
+.ld-range .lm-seg { min-height: 44px; min-width: 58px; }
+
+/* --- Stats and the usual-day table -------------------------------------- */
+
+.ld-stats { display: grid; gap: 12px 20px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 6px 0 0; padding-top: 14px; border-top: 1px solid var(--line-2); }
+.ld-stats dd { margin: 0; display: flex; flex-direction: column; }
+.ld-stat-value { font-size: 20px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+.ld-stat-note { font-size: 13px; color: var(--ink-3); }
+.ld-stats > div:nth-child(3) { grid-column: 1 / -1; }
+@media (min-width: 640px) {
+  .ld-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ld-stats > div:nth-child(3) { grid-column: auto; }
+}
+
+.ld-usual-table { width: 100%; max-width: 760px; border-collapse: collapse; font-size: 14.5px; }
+.ld-usual-table th, .ld-usual-table td { padding: 10px 12px 10px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line-2); color: var(--ink-2); }
+.ld-usual-table thead th { font-weight: 800; color: var(--ink); }
+.ld-usual-table tbody th { font-weight: 600; color: var(--ink-3); }
+.ld-usual-table td b { color: var(--ink); white-space: nowrap; }
+/* Two data columns don't fit beside the row labels on the narrowest phones
+   unless the times are allowed to wrap. */
+@media (max-width: 360px) {
+  .ld-usual-table { font-size: 13.5px; }
+  .ld-usual-table th, .ld-usual-table td { padding-right: 8px; }
+  .ld-usual-table .ld-nowrap { white-space: normal; }
+}
+.ld-today { display: inline-block; margin-right: 8px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; color: var(--ink); background: var(--glow); }
+
+/* --- Loading ------------------------------------------------------------ */
+
+.ld-name-skeleton { width: min(380px, 80%); height: clamp(32px, 5.4vw, 54px); }
+.ld-decision-skeleton { height: 480px; border-radius: 22px; margin-bottom: clamp(12px, 1.8vh, 18px); }
+.ld-chart-skeleton { height: calc(var(--ld-chart-h) + 408px); border-radius: 22px; margin-bottom: clamp(12px, 1.8vh, 18px); }
+@media (min-width: 760px) {
+  .ld-decision-skeleton { height: 298px; }
+  .ld-chart-skeleton { height: calc(var(--ld-chart-h) + 278px); }
+}

@@ -1,12 +1,17 @@
-import { getWaitTimesData } from '@/lib/api-server';
-import WaitTimesPageClient from './WaitTimesPageClient';
+import type { Metadata } from "next";
+import WaitTimesGrid from "@/components/wait-times-client";
+import { getInitialWaitTimes } from "@/lib/wait-times-server";
 
-export const revalidate = 30; // Revalidate the page every 30 seconds
+// Rendered per request: the snapshot comes from a 60 s server cache, so the
+// first paint is never older than that (a statically cached page could be).
+export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+    title: "Wait Times",
+    description: "Live theme-park wait times for every tracked ride, with what's usual for this hour and where the line is heading.",
+};
 
 export default async function WaitTimesPage() {
-    // Fetch initial data on the server: live data for all rides + recent history.
-    const initialData = await getWaitTimesData();
-
-    // The route's layout already provides a Suspense boundary with the loader.
-    return <WaitTimesPageClient initialData={initialData} />;
+    const initialData = await getInitialWaitTimes();
+    return <WaitTimesGrid initialData={initialData} />;
 }

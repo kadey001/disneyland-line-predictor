@@ -1,0 +1,30 @@
+{
+  "name": "line-magic-mobile",
+  "version": "0.1.0",
+  "main": "index.ts",
+  "dependencies": {
+    "@expo/metro-runtime": "~57.0.2",
+    "@line-magic/shared": "file:../../packages/shared",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "expo": "~57.0.1",
+    "expo-linear-gradient": "~57.0.0",
+    "expo-status-bar": "~57.0.0",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "react-native": "0.86.0",
+    "react-native-svg": "15.15.4",
+    "react-native-web": "^0.21.2"
+  },
+  "devDependencies": {
+    "@types/react": "~19.2.2",
+    "typescript": "~6.0.3"
+  },
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "web": "expo start --web --port 3000",
+    "typecheck": "tsc --noEmit"
+  },
+  "private": true
+}

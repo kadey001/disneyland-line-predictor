@@ -1,9 +1,9 @@
-import { getWaitTimesData } from "@/lib/api-server";
 import HomeClient from "@/components/home-client";
+import { getInitialWaitTimes } from "@/lib/wait-times-server";
 
-export const revalidate = 30; // Refresh the server-rendered picks/stats every 30s
+export const dynamic = "force-dynamic";
 
 export default async function Home() {
-    const initialData = await getWaitTimesData();
+    const initialData = await getInitialWaitTimes();
     return <HomeClient initialData={initialData} />;
 }
